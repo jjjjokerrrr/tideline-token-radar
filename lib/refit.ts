@@ -1,22 +1,23 @@
 // lib/refit.ts - the refit model, an independent estimate beside the legacy one.
 //
-// Target  y = ln(market cap / 1e7)
+// Target  y = ln(market cap / 1e7) - ln G - ln M   (G = sqrt(1+clip(7d,-50,50)/100),
+//         M = clip(((180+days)/545)^0.2, 0.8, 1.2); a missing 7d or days gives 1).
 // Features 1, z(ln(TVL/1e8)), z(ln(1 + deduplicated chain count)), one 0/1 column
 //          per category seen in training. z() uses training moments only.
 // Fit     ridge diag(0,3,3,5,...); 20 solves. The FIRST solve is the ordinary
 //          least-squares fit (every row weight 1); the next 19 reweight with
 //          Huber (1 inside |r| <= ln3, ln3/|r| beyond).
-// Value   round(exp(prediction) * 1e7).
+// Value   round(exp(prediction) * 1e7 * G * M); the factors are multiplied back once,
+//         and the rounding happens a single time at the end.
 //
 // Split   every fold starts from the full deduplicated priced library (128 rows).
 //          OLD trains on that fold's own training subset, excluded classes included.
 //          NEW trains and both models are scored on the test set with the seven
 //          excluded classes (bridges, liquid staking, restaked BTC, CEX) removed.
 //
-// Ablation  the same ridge with two more columns, ln(1 + days/30) and
-//          asinh(clip(7d change, -50, 50)/5). Imputation values come from the
-//          training set only; a missing value gets its training fill plus a
-//          missing flag. The columns are a comparison, never the live value.
+// Ablation  the same ridge fit with G = M = 1, i.e. the raw ln(market cap / 1e7)
+//          target and no factor layer. It is the V2 comparison shown beside the live
+//          value; the live board, folds and resampling all use the factor model.
 
 import { createHash } from "node:crypto";
 import { valueOf, ageDays, type RawProtocol, type Snapshot } from "./model.ts";
@@ -85,6 +86,7 @@ export interface Fit {
   n: number;
   categories: string[];
   augmented: boolean;
+  adjusted: boolean;
   maxDelta: number;
   firstSolveWeighted: boolean;
 }
@@ -105,6 +107,20 @@ export function moments(rows: TrainingRow[]) {
 const asinh = (x: number) => Math.asinh(x);
 const clipC = (v: number) => Math.max(-50, Math.min(50, v));
 
+// Bounded multipliers that let TVL, 7-day change and tracking age all move the
+// live value. Each is 1 when its input is missing, so a missing field never
+// invents movement; the raw null stays in the row for the page to show.
+//   G = sqrt(1 + clip(change_7d, -50, 50)/100)   ~0.71..1.22
+//   M = clip(((180 + days)/545)^0.2, 0.8, 1.2)   days is the listed-age proxy
+export function factorG(change: number | null): number {
+  if (change == null || !Number.isFinite(change)) return 1;
+  return Math.sqrt(1 + clipC(change) / 100);
+}
+export function factorM(days: number | null): number {
+  if (days == null || !Number.isFinite(days) || days < 0) return 1;
+  return Math.max(0.8, Math.min(1.2, Math.pow((180 + days) / 545, 0.2)));
+}
+
 function solve(A: number[][], b: number[]): number[] {
   const k = b.length;
   const M = A.map((row, i) => row.concat([b[i]]));
@@ -123,9 +139,12 @@ function solve(A: number[][], b: number[]): number[] {
   return M.map((row, i) => (Math.abs(row[i]) < 1e-12 ? 0 : row[k] / row[i]));
 }
 
-// Fit on training rows. First solve: plain least squares, every weight 1.
-// Then 19 Huber reweightings. `augmented` adds the age and change columns.
-export function fitModel(rows: TrainingRow[], augmented = false): Fit {
+// Fit on training rows. Target (v3): ln(mcap/1e7) - ln G - ln M when `adjust`.
+// First solve: plain least squares, every weight 1; then 19 Huber reweightings.
+// The V2 comparison fits the raw ln(mcap/1e7) with G = M = 1. `augmented` is the
+// superseded two-extra-column fit, kept only so callers can inspect it; the board
+// and all folds use the factor model.
+export function fitModel(rows: TrainingRow[], adjust = true, augmented = false): Fit {
   const cats = [...new Set(rows.map((r) => r.category))].sort();
   const m = moments(rows);
   const n = rows.length;
@@ -143,7 +162,9 @@ export function fitModel(rows: TrainingRow[], augmented = false): Fit {
     return base.concat([ageVal, chgVal, r.age == null ? 1 : 0, r.change == null ? 1 : 0]);
   };
   const x = rows.map(feature);
-  const y = rows.map((r) => Math.log(r.mcap / 1e7));
+  // v3 removes the movement the factors explain, so G and M can be multiplied
+  // back once at prediction time. The V2 comparison (adjust = false) fits raw.
+  const y = rows.map((r) => Math.log(r.mcap / 1e7) - (adjust ? Math.log(factorG(r.change)) + Math.log(factorM(r.age)) : 0));
   let beta = new Array(p).fill(1);
   let maxDelta = 0;
   for (let it = 0; it < SOLVES; it++) {
@@ -175,6 +196,7 @@ export function fitModel(rows: TrainingRow[], augmented = false): Fit {
   return {
     intercept: beta[0], size: beta[1], chains: beta[2], byCategory,
     age: augmented ? beta[base] : null, change: augmented ? beta[base + 1] : null,
+    adjusted: adjust,
     means: { size: m.sizeMean, chains: m.chainsMean, age: m.ageFill, change: m.changeFill },
     sd: { size: m.sizeSd, chains: m.chainsSd },
     missing: augmented ? { age: beta[base + 2], change: beta[base + 3] } : { age: 0, change: 0 },
@@ -190,12 +212,23 @@ export interface Decomposition {
   categoryName: string | null;
   age: number | null;
   change: number | null;
-  predictionLog: number;
-  value: number;
+  // The factor layer: the exact multipliers and the log space they add.
+  g: number;
+  m: number;
+  log_g: number;
+  log_m: number;
+  log_sum: number;      // ln G + ln M, the part the factors contribute
+  base_log: number;     // the ridge prediction before the factors
+  predictionLog: number; // base_log + log_sum, the number that becomes dollars
+  base_value: number;    // 1e7 * exp(base_log), unrounded
+  value_exact: number;   // 1e7 * exp(predictionLog), unrounded
+  value: number;         // rounded once, the board figure
   components: { feature: string; raw: number; z: number; contribution: number }[];
 }
 
-// Value one subject with a fit whose moments came from training rows only.
+// Value one subject with a fit whose moments came from training rows only. The
+// factor multipliers are applied here, after the ridge terms, so every path
+// (board, folds, resampling) passes through the same code.
 export function decompose(fit: Fit, row: { category: string | null; chains: string[] | number; tvl: number; age?: number | null; change?: number | null }): Decomposition {
   const chains = typeof row.chains === "number" ? row.chains : new Set(row.chains).size;
   const sizeRaw = Math.log(row.tvl / 1e8);
@@ -220,13 +253,23 @@ export function decompose(fit: Fit, row: { category: string | null; chains: stri
     parts.push({ feature: "ln(1 + days/30)" + (age == null ? " (filled)" : ""), raw: ageVal, z: 0, contribution: ageC });
     parts.push({ feature: "asinh(clip(7d,+-50)/5)" + (change == null ? " (filled)" : ""), raw: chgVal, z: 0, contribution: chgC });
   }
-  const predictionLog = parts.reduce((a, q) => a + q.contribution, 0);
+  const baseLog = parts.reduce((a, q) => a + q.contribution, 0);
+  const g = fit.adjusted ? factorG(change) : 1;
+  const m = fit.adjusted ? factorM(age) : 1;
+  const logSum = Math.log(g) + Math.log(m);
+  parts.push({ feature: "G: sqrt(1 + clip(7d,-50,50)/100)" + (change == null ? " (missing, 1)" : ""), raw: g, z: 0, contribution: Math.log(g) });
+  parts.push({ feature: "M: ((180 + days)/545)^0.2, clipped 0.8-1.2" + (age == null ? " (missing, 1)" : ""), raw: m, z: 0, contribution: Math.log(m) });
+  const predictionLog = baseLog + logSum;
+  const exact = 1e7 * Math.exp(predictionLog);
   return {
     intercept: fit.intercept, size: fit.size * zSize, chains: fit.chains * zChains,
-    category: catCoef, categoryName: cat, age: ageC, change: chgC, predictionLog,
-    value: Math.round(Math.exp(predictionLog) * 1e7), components: parts,
+    category: catCoef, categoryName: cat, age: ageC, change: chgC,
+    g, m, log_g: Math.log(g), log_m: Math.log(m), log_sum: logSum,
+    base_log: baseLog, predictionLog, base_value: 1e7 * Math.exp(baseLog), value_exact: exact,
+    value: Math.round(exact), components: parts,
   };
 }
+
 // ---------------------------------------------------------------- evaluation
 
 export interface FoldMetric { name: string; samples: number; e: number; folded: number; within3x: number }
@@ -248,10 +291,10 @@ function summarise(name: string, pairs: { pred: number; actual: number }[]): Fol
 // Score one held-out set. OLD is trained on `trainRaw` (the fold's own subset of
 // the 128-row library, excluded classes included) and may use it as its peer
 // library. NEW is trained on `trainNew` and scored against its own fit; the
-// ablation is the same fit with the age/change columns.
+// V2 comparison is the same ridge fit with G = M = 1.
 export function scoreFold(name: string, held: TrainingRow[], trainRaw: RawProtocol[], trainNew: TrainingRow[], asOf: string, fullLibrary: RawProtocol[]): EvalResult {
-  const fit = fitModel(trainNew, false);
-  const fitAug = fitModel(trainNew, true);
+  const fit = fitModel(trainNew, true);
+  const fitV2 = fitModel(trainNew, false);
   const legacyPairs: { pred: number; actual: number }[] = [];
   const refitPairs: { pred: number; actual: number }[] = [];
   const ablPairs: { pred: number; actual: number }[] = [];
@@ -261,13 +304,13 @@ export function scoreFold(name: string, held: TrainingRow[], trainRaw: RawProtoc
     legacyPairs.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
     const subject = { category: raw.category, chains: raw.chains, tvl: raw.tvl_usd, age: h.age, change: h.change };
     refitPairs.push({ pred: decompose(fit, subject).value, actual: h.mcap });
-    ablPairs.push({ pred: decompose(fitAug, subject).value, actual: h.mcap });
+    ablPairs.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
   }
   void asOf;
   return {
     legacy: summarise(name + " / legacy", legacyPairs),
     refit: summarise(name + " / refit", refitPairs),
-    ablation: summarise(name + " / refit+age+growth", ablPairs),
+    ablation: summarise(name + " / v2 (G=M=1)", ablPairs),
     note: "OLD trains on " + trainRaw.length + " rows (excluded classes included); NEW trains on " + trainNew.length + " rows (excluded classes removed); both are scored on " + held.length + " held-out rows",
   };
 }
@@ -310,17 +353,17 @@ export function runFolds(library: RawProtocol[], testRows: TrainingRow[], asOf: 
     if (!raw) continue;
     const trainRaw = library.filter((p) => p.slug !== h.slug);
     const trainNew = testRows.filter((r) => r.slug !== h.slug);
-    const fit = fitModel(trainNew, false);
-    const fitAug = fitModel(trainNew, true);
+    const fit = fitModel(trainNew, true);
+    const fitV2 = fitModel(trainNew, false);
     const subject = { category: raw.category, chains: raw.chains, tvl: raw.tvl_usd, age: h.age, change: h.change };
     looL.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
     looR.push({ pred: decompose(fit, subject).value, actual: h.mcap });
-    looA.push({ pred: decompose(fitAug, subject).value, actual: h.mcap });
+    looA.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
   }
   const loo: EvalResult = {
     legacy: summarise("loo / legacy", looL),
     refit: summarise("loo / refit", looR),
-    ablation: summarise("loo / refit+age+growth", looA),
+    ablation: summarise("loo / v2 (G=M=1)", looA),
     note: "each target removed from both training sets; OLD keeps the other 127 library rows as peers",
   };
 
@@ -338,20 +381,20 @@ export function runFolds(library: RawProtocol[], testRows: TrainingRow[], asOf: 
     const trainRaw = library.filter((p) => !inFold.has(p.slug));
     const trainNew = testRows.filter((r) => familyBucket(r.slug) !== b);
     buckets.push({ bucket: b, held: held.length, old_train: trainRaw.length, new_train: trainNew.length });
-    const fit = fitModel(trainNew, false);
-    const fitAug = fitModel(trainNew, true);
+    const fit = fitModel(trainNew, true);
+    const fitV2 = fitModel(trainNew, false);
     for (const h of held) {
       const raw = libBySlug.get(h.slug) as RawProtocol;
       const subject = { category: raw.category, chains: raw.chains, tvl: raw.tvl_usd, age: h.age, change: h.change };
       famL.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
       famR.push({ pred: decompose(fit, subject).value, actual: h.mcap });
-      famA.push({ pred: decompose(fitAug, subject).value, actual: h.mcap });
+      famA.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
     }
   }
   const family: EvalResult = {
     legacy: summarise("family / legacy", famL),
     refit: summarise("family / refit", famR),
-    ablation: summarise("family / refit+age+growth", famA),
+    ablation: summarise("family / v2 (G=M=1)", famA),
     note: "five folds on the full 128-row library: held families come from the library, so OLD loses every one of their rows (test targets and excluded-class siblings alike)",
   };
 
@@ -418,7 +461,7 @@ export function bootstrap(
   for (let b = 0; b < reps; b++) {
     const sample: TrainingRow[] = [];
     for (let i = 0; i < rows.length; i++) sample.push(rows[Math.floor(rand() * rows.length)]);
-    const fit = fitModel(sample, false);
+    const fit = fitModel(sample, true);
     const vals = subjects.map((s) => decompose(fit, { category: s.category, chains: s.chains, tvl: s.tvl, age: s.age, change: s.change }).value);
     const order = subjects.map((s, i) => ({ i, v: vals[i] })).sort((a, c) => c.v - a.v || (subjects[a.i].slug < subjects[c.i].slug ? -1 : 1));
     order.forEach((o, r) => { ranks[o.i].push(r + 1); if (r < 10) top[o.i]++; });

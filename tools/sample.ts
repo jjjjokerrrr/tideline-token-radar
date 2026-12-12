@@ -15,7 +15,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { buildRadar } from "../lib/model.ts";
-import { buildScenario } from "../lib/plans.ts";
+import { buildScenario, buildFarmSteps } from "../lib/plans.ts";
 import type { Row, Snapshot } from "../lib/model.ts";
 
 function arg(flag: string): string | null {
@@ -121,9 +121,11 @@ const ranked = picked.map((r) => {
       weak_evidence: e.weak_evidence,
       comparables: e.comparables,
       rank_band: e.rank_band,
+      factors: e.factors,
+      factors_applied: e.factors_applied,
     },
     legacy: r.legacy,
-    decision: (() => { const sc = buildScenario(r); return { decision: sc.decision, reason: sc.decision_reason, break_even_usd: sc.break_even_usd }; })(),
+    decision: (() => { const sc = buildScenario(r); const steps = buildFarmSteps(r); return { decision: sc.decision, reason: sc.decision_reason, break_even_usd: sc.break_even_usd, study_minutes: sc.assumptions.study_minutes, step_minutes: steps.map((x) => x.minutes), study_cost_usd: sc.study_cost_usd, simulated_outlay_usd: sc.simulated_outlay_usd }; })(),
   };
 });
 
@@ -131,8 +133,8 @@ const folds = radar.refit.folds;
 const foldRow = (name: string, f: { legacy: { folded: number; within3x: number; samples: number }; refit: { folded: number; within3x: number }; ablation: { folded: number; within3x: number } | null }) => ({
   name,
   targets: f.refit.samples,
-  exp_median_abs_log_error: { legacy: f.legacy.folded, refit: f.refit.folded, with_age_and_growth: f.ablation ? f.ablation.folded : null },
-  within_3x: { legacy: f.legacy.within3x, refit: f.refit.within3x, with_age_and_growth: f.ablation ? f.ablation.within3x : null },
+  exp_median_abs_log_error: { legacy: f.legacy.folded, refit: f.refit.folded, without_growth_and_age: f.ablation ? f.ablation.folded : null },
+  within_3x: { legacy: f.legacy.within3x, refit: f.refit.within3x, without_growth_and_age: f.ablation ? f.ablation.within3x : null },
 });
 
 const result = {
@@ -165,7 +167,7 @@ const result = {
       "rank 1 shows the top of the board",
       "one row outside the watchlist shows the extended set",
       "one row per missing field shows how the page treats unknown",
-      "one row with no category peer has a zero category offset, so its value is intercept + size + chains only",
+      "one row with no category peer has a zero category offset, so it has a zero category contribution to the log base; G and M still apply",
       "a fresh category plus rank fill keeps categories spread",
     ],
     ledger,

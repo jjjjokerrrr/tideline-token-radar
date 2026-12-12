@@ -3,54 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tideline — token launch radar</title>
+<title>Tideline — Token launch radar</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div class="topin">
+<header class="nav">
+  <div class="navin">
     <a class="brand" href="#" data-go="board">
-      <svg class="tk" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 19c3.5 0 4.5-8 8-8s4.5 11 8 11 4.5-9 8-9h2"/><path d="M2 24c3.5 0 4.5-5 8-5s4.5 8 8 8 4.5-7 8-7h2"/><path d="M2 14c3.5 0 4.5-6 8-6s4.5 8 8 8 4.5-6 8-6h2"/></svg>
-      <span>Tideline</span>
+      <svg class="wave" width="30" height="26" viewBox="0 0 30 26" aria-hidden="true"><path d="M1 17c3.2 0 4.6-9 7.8-9s4.6 12 7.8 12 4.6-10 7.8-10h3.2"/><path d="M1 22c3.2 0 4.6-5 7.8-5s4.6 8 7.8 8 4.6-7 7.8-7h3.2"/><path d="M1 12c3.2 0 4.6-7 7.8-7s4.6 9 7.8 9 4.6-7 7.8-7h3.2"/></svg>
+      <b>Tideline</b>
     </a>
-    <div class="src">
-      <span class="dot"></span><span>Snapshot <b id="src-date">—</b></span><span class="sep">·</span><span class="muted" id="src-note">DefiLlama, frozen at fetch</span>
-    </div>
-    <div class="tabs" role="tablist">
+    <span class="snap"><i></i>Snapshot <b id="src-date">—</b></span>
+    <nav class="tabs" role="tablist">
       <button class="tab on" data-go="board" role="tab">Board</button>
-      <button class="tab" data-go="method" role="tab">Method</button>
-      <button class="tab" data-go="excluded" role="tab">Excluded</button>
-    </div>
+      <button class="tab" data-go="model" role="tab">Model</button>
+      <button class="tab" data-go="records" role="tab">Token records</button>
+      <button class="tab" data-go="excluded" role="tab">Other exclusions</button>
+    </nav>
   </div>
 </header>
 <main id="app">
-  <section id="board" class="page">
-    <div class="strip">
-      <div class="strip-cov">
-        <div class="cov-line"><b id="cov-total">—</b><span>snapshot protocols</span><i></i><b id="cov-ranked">—</b><span>ranked</span><i></i><b id="cov-flag">—</b><span>watchlist</span></div>
-        <div class="cov-bar" id="cov-bar" aria-hidden="true"></div>
-        <div class="cov-note" id="cov-note"></div>
-        <p class="ovline">What a token could be worth at this snapshot &bull; no launch or timing forecast. <span class="lg"><i style="background:#54d8c0"></i>ranked</span> <span class="lg"><i style="background:#2f8f7e"></i>value</span> <span class="lg">&#9733; watchlist</span> <span class="lg">band = 120-run P10&ndash;P90 rank, not a probability</span></p>
+  <section id="board" class="view">
+      <div class="top2">
+      <div class="topl">
+        <h1>Token launch radar</h1>
+        <p class="lede">Modeled market cap if a token launched. Frozen snapshot only; no timing or reward claimed.</p>
       </div>
-      <div class="strip-excl" id="strip-excl"></div>
+      <div class="heroside" id="heroside"></div>
     </div>
-    <div class="insight"><div class="fc"><div class="fc-t">Study decisions</div><div id="dec-split"></div></div><div class="fc"><div class="fc-t">Signal coverage</div><div class="cov-note" id="sig-spread" style="margin-top:4px"></div></div></div>
-    <div class="folds" id="folds"></div>
-    <div class="toolbar">
-      <label class="srch"><svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><circle cx="5.5" cy="5.5" r="4"/><path d="M8.6 8.6L12 12"/></svg><input id="q" type="search" placeholder="Search name, slug, chain" autocomplete="off" aria-label="Search protocols"></label>
-      <select id="f-list" aria-label="List"><option value="">Watchlist + extended</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
+    <div class="facts" id="facts"></div>
+    <div class="formula"><span class="fk">value</span> = 10<sup>7</sup> × exp( base ) × G × M &nbsp;·&nbsp; <span class="fk">base</span> = ridge(TVL, chains, category) &nbsp;·&nbsp; <span class="fk">G</span> = √(1+clip(7d,±50)/100) &nbsp;·&nbsp; <span class="fk">M</span> = clip(((180+days)/545)^0.2, 0.8, 1.2)</div>
+    <div class="bar">
+      <label class="srch"><input id="q" type="search" placeholder="Search protocol, slug or chain" autocomplete="off" aria-label="Search"></label>
       <select id="f-cat" aria-label="Category"></select>
-      <select id="f-dec" aria-label="Decision"><option value="">Any decision</option><option value="SKIP">SKIP</option><option value="HOLD">HOLD</option><option value="REVIEW">REVIEW</option></select>
+      <select id="f-chain" aria-label="Chain"></select>
+      <select id="f-list" aria-label="List"><option value="">All candidates</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
+      <select id="f-dec" aria-label="Decision"><option value="">Any decision</option><option value="TRACE">TRACE</option><option value="RECHECK">RECHECK</option><option value="OBSERVE">OBSERVE</option><option value="STUDY">STUDY</option></select>
       <button class="btn" id="reset">Reset</button>
-      <span class="cnt" id="tally"></span>
+      <span class="cnt" id="count"></span>
     </div>
     <div class="fbar" id="fbar" hidden></div>
-    <div class="tblwrap"><table class="grid" id="grid"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table><div class="empty" id="empty" hidden></div></div>
-    <p class="foot" id="foot"></p>
+    <div class="split">
+      <div class="tablecol"><table class="grid" id="grid"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table><div class="empty" id="empty" hidden></div></div>
+      <aside class="panel" id="panel"></aside>
+    </div>
   </section>
-  <section id="row" class="page" hidden></section>
-  <section id="method" class="page" hidden></section>
-  <section id="excluded" class="page" hidden></section>
+  <section id="row" class="view" hidden></section>
+  <section id="model" class="view" hidden></section>
+  <section id="records" class="view" hidden></section>
+  <section id="excluded" class="view" hidden></section>
 </main>
 <script src="../data.js"></script>
 <script src="app.js"></script>

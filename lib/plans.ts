@@ -38,7 +38,7 @@ export interface Scenario {
   break_even_usd: number;
   value_at_break_even_bps: number | null;
   reward_basis: string;
-  decision: "SKIP" | "HOLD" | "REVIEW";
+  decision: "TRACE" | "RECHECK" | "OBSERVE" | "STUDY";
   decision_reason: string;
   before: string[];
   after: string[];
@@ -67,21 +67,33 @@ export function money(n: number): string {
   return (v < 0 ? "-$" : "$") + s;
 }
 
-export type Family = "dex" | "lending" | "vault" | "allocator" | "curator" | "bridge" | "yield" | "rwa" | "derivatives" | "basis" | "stable" | "general";
+export type Family = "dex" | "lending" | "vault" | "allocator" | "curator" | "bridge" | "yield" | "rwa" | "derivatives" | "basis" | "stable" | "chain" | "prediction" | "anchor_btc" | "otc" | "payments" | "insurance" | "governance" | "card" | "privacy" | "indexes" | "general";
 
 export function familyOf(row: Row): Family {
   const cat = row.category ?? "";
   if (/Basis|Funding|Arbitrage/i.test(cat)) return "basis";
   if (/Risk Curators/i.test(cat)) return "curator";
   if (/Onchain Capital Allocator|Liquidity Manager/i.test(cat)) return "allocator";
-  if (/Liquid Staking|Restaking|Staking Pool|Yield Aggregator/i.test(cat)) return "yield";
+  if (/Collateral Markets/i.test(cat)) return "lending";
+  if (/Liquid Restaking|Restaking/i.test(cat)) return "yield";
+  if (/Liquid Staking|Staking Pool|Yield Aggregator/i.test(cat)) return "yield";
   if (/Lending|CDP/i.test(cat)) return "lending";
   if (/Dexs|Launchpad/i.test(cat)) return "dex";
+  if (/Anchor BTC|Decentralized BTC/i.test(cat)) return "anchor_btc";
   if (/Bridge|Canonical Bridge|Cross Chain/i.test(cat)) return "bridge";
   if (/Derivatives|Options|Synthetics|Perps/i.test(cat)) return "derivatives";
   if (/RWA|Reserve|Treasury/i.test(cat)) return "rwa";
   if (/Stable|USD/i.test(cat)) return "stable";
   if (/Yield|Vault|Farm|CeDeFi/i.test(cat)) return "yield";
+  if (/Prediction Market/i.test(cat)) return "prediction";
+  if (/^Chain$|Chain\b/i.test(cat)) return "chain";
+  if (/OTC|Exchange\b.*(OTC)/i.test(cat)) return "otc";
+  if (/Payments/i.test(cat)) return "payments";
+  if (/Insurance/i.test(cat)) return "insurance";
+  if (/Governance|Incentives/i.test(cat)) return "governance";
+  if (/Card/i.test(cat)) return "card";
+  if (/Privacy/i.test(cat)) return "privacy";
+  if (/Indexes/i.test(cat)) return "indexes";
   return "general";
 }
 
@@ -90,111 +102,249 @@ interface Draft { text: string; stop: string }
 // Step 3 and step 6 per class: what to read before any token exists, and what
 // to verify after one. Each names the record to keep, never a claimed mechanic:
 // a balance-day rule is used only if the project's own terms state one.
-const CLASS: Record<Family, { pre: string; paper: string; post: string }> = {
+interface ClassSpec {
+  metric: string;   // the unit a launch would have to name in its docs
+  path: string;     // the read-only route a reader would follow
+  sim: (cap: string, days: number, cash: string) => string;
+  ledger: string;   // what to log, and against which rule
+  post: string;     // what to verify if a token is ever published
+  daily_log: boolean;
+  extra_docs: boolean;
+}
+
+// One block per category, keyed by the snapshot category (see familyOf). Every
+// sentence says what to look up or log, and never asserts that points, fees or
+// a token exist. No rate is assumed to be real: the only numbers are the stated
+// paper assumptions.
+const CLASS: Record<Family, ClassSpec> = {
+  basis: {
+    metric: "hedged notional",
+    path: "Read basis terms; describe the hedged leg.",
+    sim: (cap, d, cash) => "Paper: " + cap + " for " + d + " days; cost " + cash + " = $6.16 carry + $10.00 fee; find the net funding that breaks even.",
+    ledger: "Log basis, hedge leg and redemption date.",
+    post: "Check the hedge venue still publishes a basis and redemptions settle on time",
+    daily_log: true, extra_docs: true,
+  },
   curator: {
-    pre: "list each vault, the operator address and the assets accepted, and note which vault holds most of the balance",
-    paper: "if the terms state a balance-day rule, log daily eligible balances x days; otherwise log only the terms you read and stop",
-    post: "compare the published mandate list and any eligibility date with the docs you recorded, and note who can change the fee",
+    metric: "vault balances managed",
+    path: "Split operator from vault; read assets and exit queue.",
+    sim: (cap, d, cash) => "Paper: " + cap + " as two $750 halves for " + d + " days (" + cash + " cash); record each vault's share.",
+    ledger: "Log each vault balance and its named operator.",
+    post: "Confirm the mandate list, fee and any eligibility date are published together",
+    daily_log: true, extra_docs: true,
   },
   allocator: {
-    pre: "trace the venues, underlying assets and the share in each from the public flow pages",
-    paper: "record per-venue balances and the day each was read; a balance-day sum only if the terms say so",
-    post: "check the venue list and any eligibility snapshot against the recorded venues, and flag silent additions",
+    metric: "venue balances, days deployed",
+    path: "Trace capital to named venues; note caps and exits.",
+    sim: (cap, d, cash) => "Paper: place " + cap + " across two named venues for " + d + " days; record each share and cap headroom.",
+    ledger: "Log venue, balance, cap and the day read.",
+    post: "Check the venue list against your recorded page and flag silent additions",
+    daily_log: true, extra_docs: false,
   },
   lending: {
-    pre: "read supply caps, borrow caps and the oracle for each asset on the market page",
-    paper: "record supplied balance, cap headroom and the day read; a cap holds no reward, so log the cap note, not a yield",
-    post: "re-read caps and oracle; a cap or oracle change without notice is a stop, not a signal",
+    metric: "supplied balance",
+    path: "Read supply/borrow caps and the oracle per asset.",
+    sim: (cap, d, cash) => "Paper: supply " + cap + " against the quoted utilisation for " + d + " days; record cap headroom.",
+    ledger: "Log supplied balance, utilisation and cap headroom per read.",
+    post: "Re-read caps and oracle; a change without notice is a stop",
+    daily_log: true, extra_docs: false,
   },
   dex: {
-    pre: "quote a small notional read-only and record price impact, pool depth and the fee tier used",
-    paper: "log the quoted impact and depth on the days read; a volume-based rule is used only if the terms state one",
-    post: "re-quote the same notional and compare the impact with the day one was recorded",
-  },
-  bridge: {
-    pre: "identify which assets are locked or mirrored, the withdrawal delay and the admin control",
-    paper: "log the queue length and withdrawal delay per day read; a bridge holds another token, so record that fact",
-    post: "check the withdrawal queue is open and the admin control has not moved",
-  },
-  rwa: {
-    pre: "read the issuer documents: what backs the balance, the custodian and the reporting cadence",
-    paper: "record the latest attestation date and the redemption window; a balance-day share only if the terms state it",
-    post: "confirm the redemption window and the latest attestation are both current",
-  },
-  derivatives: {
-    pre: "read margin, funding and liquidation terms if published, and the venue rules",
-    paper: "log funding and open interest on the days read; a volume rule only if the terms state one",
-    post: "re-read funding and liquidation terms and compare with the recorded copy",
-  },
-  basis: {
-    pre: "record the spot-perp basis, the hedge venue and redemption terms if stated",
-    paper: "log the basis and the hedge balance daily; a hedged-notional rule only if the terms state one",
-    post: "check the basis is still legible and that redemptions settle on time",
-  },
-  stable: {
-    pre: "read the peg design, collateral and any reset condition from the issuer docs",
-    paper: "record the peg, collateral share and the day read; a supply-based rule only if the terms state one",
-    post: "re-read the collateral and oracle before treating the peg as stable",
-  },
-  yield: {
-    pre: "see how the balance is put to work and whether any published rate is labelled base or promotional",
-    paper: "log the balance and the strategy on the days read; never convert an unpublished reward into a rate",
-    post: "confirm the strategy or validator set is unchanged and any rate is still described as base",
+    metric: "liquidity or volume",
+    path: "Quote a small notional read-only: depth and impact.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of liquidity in a stated price band for " + d + " days (" + cash + " cash); log the quoted impact.",
+    ledger: "Log depth, impact and the fee tier the quote used.",
+    post: "Re-quote the same notional and compare impact with the recorded day",
+    daily_log: true, extra_docs: false,
   },
   vault: {
-    pre: "list each vault, its strategy and redemption terms if stated",
-    paper: "record each vault balance and its exit terms; a balance-day sum only if the terms state one",
-    post: "verify queued exits still settle within the published time",
+    metric: "vault share-days",
+    path: "List vaults, strategies and redemption terms.",
+    sim: (cap, d, cash) => "Paper: " + cap + " in the dominant vault for " + d + " days (" + cash + " cash); log share-days and exit time.",
+    ledger: "Log share price, exit terms and queue time per read.",
+    post: "Verify queued exits still settle inside the published time",
+    daily_log: false, extra_docs: false,
   },
-  general: {
-    pre: "read how the figure is counted and which parts could be counted again after a launch",
-    paper: "record the figure, its definition and the day read; no rule, no accrual",
-    post: "re-read the same definition and compare it with the recorded copy",
+  rwa: {
+    metric: "balance-days vs attestation",
+    path: "Read issuer docs: backing, custodian, redemption.",
+    sim: (cap, d, cash) => "Paper: " + cap + " held " + d + " days; record the attestation date at each read.",
+    ledger: "Log balance, attestation date and redemption window.",
+    post: "Confirm the redemption window and the latest attestation are current",
+    daily_log: false, extra_docs: true,
+  },
+  derivatives: {
+    metric: "open interest or funding days",
+    path: "Read margin, funding and liquidation terms.",
+    sim: (cap, d, cash) => "Paper: " + cap + " as margin against the quoted liquidation distance for " + d + " days; log funding.",
+    ledger: "Log funding, open interest and the liquidation price per read.",
+    post: "Re-read funding and liquidation terms; compare with your copy",
+    daily_log: true, extra_docs: false,
+  },
+  yield: {
+    metric: "balance-days in the strategy",
+    path: "Read how the balance is used; note rate labels.",
+    sim: (cap, d, cash) => "Paper: " + cap + " in the named strategy for " + d + " days; record the label of any quoted rate.",
+    ledger: "Log balance, strategy and the quoted rate's label per read.",
+    post: "Confirm the strategy set is unchanged and any rate is still labelled base",
+    daily_log: false, extra_docs: false,
+  },
+  stable: {
+    metric: "supply or minted balance",
+    path: "Read the peg, collateral and reset condition.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of the stable asset for " + d + " days; log peg and collateral share.",
+    ledger: "Log peg, collateral share and oracle reading.",
+    post: "Re-read collateral and oracle before treating the peg as stable",
+    daily_log: true, extra_docs: true,
+  },
+  bridge: {
+    metric: "custodied or mirrored assets",
+    path: "Find locked assets; read delay and admin control.",
+    sim: (cap, d, cash) => "Paper: route " + cap + " through the bridge for " + d + " days; record queue length each read.",
+    ledger: "Log queue length, delay and the admin control observed.",
+    post: "Check the withdrawal queue is open and admin control has not moved",
+    daily_log: true, extra_docs: true,
+  },
+  chain: {
+    metric: "staked or deposited balance",
+    path: "Read validator economics and published exits.",
+    sim: (cap, d, cash) => "Paper: " + cap + " as a described chain deposit for " + d + " days; log the block producer's share.",
+    ledger: "Log balance, validator set and the block producer's stated share.",
+    post: "Confirm the official bridge and validator set are unchanged",
+    daily_log: false, extra_docs: true,
+  },
+  prediction: {
+    metric: "resolved contract volume",
+    path: "Read resolved markets only: settlement, disputes.",
+    sim: (cap, d, cash) => "Paper: replay " + d + " days of resolved contracts; record volume and any disputed settlement.",
+    ledger: "Log resolved volume, settlement date, dispute outcome.",
+    post: "Re-read settlement rules and any dispute history for changes",
+    daily_log: false, extra_docs: true,
+  },
+  anchor_btc: {
+    metric: "BTC anchored, holding days",
+    path: "Read peg, custodian and redemption path.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of anchored BTC for " + d + " days; log the mint and redeem route each read.",
+    ledger: "Log anchored amount, custodian and redemption time.",
+    post: "Verify the custodian or federation has not changed and redemptions clear",
+    daily_log: false, extra_docs: true,
+  },
+  otc: {
+    metric: "settled trade volume",
+    path: "Read matching, settlement and fee rules.",
+    sim: (cap, d, cash) => "Paper: " + cap + " as a described order over " + d + " days; record the implied fill and settlement leg.",
+    ledger: "Log quoted size, settlement leg and fee per paper fill.",
+    post: "Confirm settlement rules and fee schedule are unchanged",
+    daily_log: false, extra_docs: true,
+  },
+  payments: {
+    metric: "routed value or liquidity",
+    path: "Read routing rules and the fee schedule.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of channel liquidity for " + d + " days; log routed value and fees per read.",
+    ledger: "Log channel or route balance, routed value and fee per read.",
+    post: "Re-read routing and fee rules for changes",
+    daily_log: true, extra_docs: true,
+  },
+  insurance: {
+    metric: "cover written, claims",
+    path: "Read cover terms, pricing and claims.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of described cover for " + d + " days; record the premium quote and claim history.",
+    ledger: "Log cover amount, quoted premium and settled claims per read.",
+    post: "Confirm the cover terms and claim record are published together",
+    daily_log: false, extra_docs: true,
+  },
+  governance: {
+    metric: "published incentive budget",
+    path: "Read the programme, budget and accrual rule.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of described participation for " + d + " days; record the budget share you would expect.",
+    ledger: "Log described participation, budget and the accrual rule.",
+    post: "Confirm the budget and accrual rule are published together",
+    daily_log: false, extra_docs: true,
+  },
+  card: {
+    metric: "card spend or deposit",
+    path: "Read cashback terms and region limits.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of described deposit for " + d + " days; record the quoted cashback terms.",
+    ledger: "Log deposit balance, quoted cashback and eligibility region.",
+    post: "Confirm the terms and region are unchanged",
+    daily_log: false, extra_docs: true,
+  },
+  privacy: {
+    metric: "minted notes or routed balance",
+    path: "Read proof, relayer and compliance rules.",
+    sim: (cap, d, cash) => "Paper: " + cap + " of described privacy use for " + d + " days; log relayer fees and any compliance note.",
+    ledger: "Log routed balance, relayer fee and any compliance note.",
+    post: "Re-read the proof and relayer rules for changes",
+    daily_log: false, extra_docs: true,
+  },
+  indexes: {
+    metric: "index units",
+    path: "Read basket, rebalance rule and fees.",
+    sim: (cap, d, cash) => "Paper: " + cap + " tracked for " + d + " days; log the basket weights and rebalance date.",
+    ledger: "Log basket weights, rebalance date and stated fee.",
+    post: "Confirm the basket and rebalance rule are unchanged",
+    daily_log: false, extra_docs: true,
   },
 };
 
+// Cash cost of the paper assumptions: carrying $1,500 for 30 days at 5%/yr is
+// $6.16 and the stated fee is $10.00, so $16.16 is spent before any study time.
+const cashCost = (cap: number, pct: number, days: number) => cap * (pct / 100) * (days / 365);
+
+export function planMinutes(row: Row): number[] {
+  const c = CLASS[familyOf(row)];
+  const n = row.refit.category_peers;
+  const chg = row.raw.change_7d;
+  const age = row.age.status === "known" ? row.age.days : null;
+  return [
+    10,
+    n < 3 ? 20 : 15,
+    20 + (c.extra_docs ? 5 : 0),
+    chg == null || age == null || Math.abs(chg) >= 10 ? 15 : 10,
+    20 + (c.daily_log ? 5 : 0),
+    20,
+    10,
+  ];
+}
+
 export function buildFarmSteps(row: Row): FarmStep[] {
-  const fam = familyOf(row);
+  const c = CLASS[familyOf(row)];
   const chain = row.chains[0] ?? "an unrecorded chain";
-  const cat = row.category ?? "no recorded category";
+  const cat = row.category ?? "unrecorded";
   const n = row.refit.category_peers;
   const chg = row.raw.change_7d;
   const age = row.age.status === "known" ? Math.round(row.age.days as number) : null;
-  const cls = CLASS[fam];
-  const sc = buildScenario(row);
-  const a = sc.assumptions;
+  const a = buildScenario(row).assumptions;
+  const cap = money(a.simulated_capital_usd);
+  const days = a.simulated_days;
+  const cash = money(cents(a.simulated_capital_usd * (a.annual_cost_pct / 100) * (days / 365) + a.extra_fee_usd));
+  const mins = planMinutes(row);
   const d: Draft[] = [];
-  // 1 baseline
-  d.push({ stop: "Stop if today's figure differs from the snapshot by more than 10%.",
-    text: "Record " + row.name + " (" + cat + ", " + chain + ") from the " + row.as_of + " snapshot: " + money(row.raw.tvl_usd) + " locked, ranked #" + row.rank + " at " + money(row.refit.implied_value_usd) + "." });
-  // 2 peers or the evidence gap
-  d.push(n < 3
-    ? { stop: "Stop relying on this rank: it is structural, not comparative.",
-        text: "Note the gap: only " + n + " same-category peers back this row, so treat the rank as structural and re-read it next snapshot." }
-    : { stop: "Stop if the named peers no longer report a comparable market cap.",
-        text: "Check the " + n + " same-category peers, starting with " + (row.refit.comparables[0]?.name ?? "the nearest") + ", and confirm each still reports the TVL and cap used." });
-  // 3 class read-before-launch
-  d.push({ stop: "Stop if none of this is documented: an undocumented mechanic is not studied.",
-    text: "On " + chain + ", " + cls.pre + "; record only what the public dashboard and docs actually state." });
-  // 4 signals: missing change and missing tracking start handled separately
-  const growth = chg == null
-    ? "The seven-day change is missing, so no momentum can be read."
-    : Math.abs(chg) >= 10 ? "The figure moved " + chg.toFixed(2) + "% in seven days, a large move." : "The figure moved " + chg.toFixed(2) + "% in seven days, inside drift.";
-  const track = age == null
-    ? "The tracking start is missing, so age is unknown and never assumed young."
-    : age < 90 ? "Tracked only " + age + " days, too young for a steady reading." : "Tracked " + age + " days.";
-  d.push({ stop: chg == null || age == null ? "Stop until the missing field appears in a later snapshot." : "Stop trusting a single week until a second reading repeats it.",
-    text: growth + " " + track + " Date the next read before using either." });
-  // 5 paper worksheet, exact money
-  d.push({ stop: "Stop at paper: nothing is deposited, swapped, authorised or signed.",
-    text: "Paper only: " + money(a.simulated_capital_usd) + " for " + a.simulated_days + " days at " + a.annual_cost_pct + "% annual carry plus " + money(a.extra_fee_usd) + " fees; the study alone is " + a.study_minutes + " min = " + money(sc.study_cost_usd) + "." });
-  // 6 class paper record + post-launch check
-  d.push({ stop: "Stop on unexplained unlocks, silent fee changes, or any request to connect or sign.",
-    text: "Paper record: " + cls.paper + ". If a token is ever issued, " + cls.post + "." });
-  // 7 decision
-  d.push({ stop: "Stop whenever the evidence does not clear the bar; not acting is the default.",
-    text: "Decide " + sc.decision + ": " + sc.decision_reason + ". Log the date, the figures read and this decision." });
-  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: STEP_MINUTES[i], cost_usd: 0, stop: x.stop, evidence: i === 2 || i === 5 ? "conditional" : i === 1 || i === 3 ? "snapshot" : i === 0 ? "snapshot" : "conditional", phase: i === 4 || i === 6 ? "paper" : i === 5 ? "post-launch" : "pre-launch" } as FarmStep));
+  d.push({ stop: "Stop if TVL moved over 10% since the snapshot.",
+    text: "Read " + row.name + " (" + chain + "): " + money(row.raw.tvl_usd) + " TVL, rank #" + row.rank + ", " + row.as_of + "." });
+  if (n === 0) {
+    d.push({ stop: "Stop if a peer appears with no recorded cap.",
+      text: "No " + cat + " comparables, so the rank is structural; read band #" + row.refit.rank_band.p10 + "–" + row.refit.rank_band.p90 + "." });
+  } else if (n < 3) {
+    d.push({ stop: n === 1 ? "Stop if the peer cannot be validated." : "Stop if either comparable cannot be validated.",
+      text: "Only " + n + " " + cat + (n === 1 ? " comparable: check " : " comparables: check ") + (row.refit.comparables[0]?.name ?? "the nearest") + " still reports TVL and cap." });
+  } else {
+    d.push({ stop: "Stop if a comparable drops its figures.",
+      text: n + " " + cat + " comparables, e.g. " + (row.refit.comparables[0]?.name ?? "the nearest") + "; confirm each still reports its TVL and cap." });
+  }
+  d.push({ stop: "Stop if eligibility or the unit is unstated.",
+    text: "Docs: check eligibility and whether " + c.metric + " is counted; else 'undisclosed'." });
+  d.push({ stop: "Stop if no exit terms are published.",
+    text: c.path + " Exit: window and any lock, or 'unknown'." });
+  d.push({ stop: "Stop if a step needs a signature.",
+    text: c.sim(cap, days, cash) });
+  d.push({ stop: "Stop if no unit, rule or date is stated.",
+    text: c.ledger + " Match step 3's rule over the same " + days + " days." });
+  d.push({ stop: "Stop on unverified contract, terms or fee.",
+    text: "After launch: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + "; weigh any net amount of unknown size against the paper cost." });
+  const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
+  const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
+  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i] }));
 }
 
 // The board line: the action, its minutes, the $0 read and its stop rule.
@@ -210,7 +360,8 @@ export function boardLine(s: FarmStep): string {
 // have to be recovered, and its share of the conditional value keeps full
 // precision in basis points.
 export function buildScenario(row: Row): Scenario {
-  const a = { ...ASSUMPTIONS, study_minutes: STUDY_MINUTES };
+  const a = { ...ASSUMPTIONS, study_minutes: planMinutes(row).reduce((x, y) => x + y, 0) };
+  const n = row.refit.category_peers;
   const study = (a.study_minutes / 60) * a.hourly_rate_usd;
   const carry = a.simulated_capital_usd * (a.annual_cost_pct / 100) * (a.simulated_days / 365);
   const outlay = cents(a.simulated_capital_usd + carry + a.extra_fee_usd);
@@ -226,25 +377,27 @@ export function buildScenario(row: Row): Scenario {
   const weak = row.refit.weak_evidence;
   const chg = row.raw.change_7d;
   const age = row.age.status === "known" ? (row.age.days as number) : null;
+  // Four mutually exclusive research tasks. The first rule that matches wins, so
+  // every row gets exactly one, and the reason quotes the figure that fired it.
   let decision: Scenario["decision"];
   let reason: string;
-  if (weak) {
-    decision = "SKIP";
-    reason = "fewer than three same-category peers: study time would buy no comparison";
+  if (n < 3) {
+    decision = "TRACE";
+    reason = (n === 0 ? "no same-category peers, so the rank is structural" : "only " + n + " same-category " + (n === 1 ? "peer" : "peers") + ", so trace comparables first");
   } else if (chg == null || age == null) {
-    decision = "REVIEW";
-    reason = (chg == null ? "the seven-day change is missing" : "the tracking start is missing") + ", so the next snapshot must fill it before a decision";
+    decision = "RECHECK";
+    reason = (chg == null ? "the 7-day change is missing" : "the tracking start is missing") + "; recheck when the next snapshot fills it";
   } else if (Math.abs(chg) >= 10) {
-    decision = "REVIEW";
-    reason = "the figure moved " + chg.toFixed(2) + "% in seven days; read it again before any paper study";
+    decision = "RECHECK";
+    reason = "the figure moved " + (chg > 0 ? "+" : "") + chg.toFixed(2) + "% in seven days, at or beyond the ±10% threshold, with " + n + (n === 1 ? " peer" : " peers");
   } else if (age < 90) {
-    decision = "HOLD";
-    reason = "tracked " + Math.round(age) + " days; wait for more evidence, and holding means no position is taken";
+    decision = "OBSERVE";
+    reason = "tracked " + Math.round(age) + " days with " + n + (n === 1 ? " peer" : " peers") + ": too short a sample to study yet";
   } else {
-    decision = "HOLD";
-    reason = row.refit.category_peers + " peers and a stable tracking record justify a paper study only; waiting for evidence, no position";
+    decision = "STUDY";
+    reason = n + (n === 1 ? " peer, " : " peers, ") + age + " days tracked and " + (chg == null ? "no 7-day figure" : chg.toFixed(2) + "% over seven days");
   }
-  const before = [
+    const before = [
     "Study: " + money(cents(study)) + " for " + a.study_minutes + " min at " + money(a.hourly_rate_usd) + "/h, read-only",
     "Evidence: " + row.refit.category_peers + " peers, rank #" + row.rank + " at " + money(value),
     "Signals: " + (chg == null ? "7-day change missing" : chg.toFixed(2) + "% over 7 days") + "; " + (age == null ? "tracking start missing" : "tracked " + Math.round(age) + " days"),
@@ -272,12 +425,12 @@ export function checkPlan(steps: FarmStep[]): string[] {
   const problems: string[] = [];
   if (steps.length < 6 || steps.length > 7) problems.push(`${steps.length} steps (6 to 7 expected)`);
   const total = steps.reduce((a, s) => a + s.minutes, 0);
-  if (steps.length === 7 && total !== STUDY_MINUTES) problems.push(`step minutes total ${total}, expected ${STUDY_MINUTES}`);
+  if (!(total > 0)) problems.push(`step minutes total ${total}`);
   const banned = /connect (?:your )?wallet|sign (?:a |the )?(?:transaction|message)|approve (?:a |the )?spend|send (?:usdc|usdt|funds)/i;
   steps.forEach((s, i) => {
     const len = s.text.trim().length;
     if (len < 20 || len > 600) problems.push(`step ${i + 1} is ${len} chars (20 to 600 expected)`);
-    if (s.minutes !== STEP_MINUTES[i]) problems.push(`step ${i + 1} has ${s.minutes} min, expected ${STEP_MINUTES[i]}`);
+    if (!STEP_MINUTES.includes(s.minutes)) problems.push(`step ${i + 1} has ${s.minutes} min, outside the plan presets`);
     if (s.cost_usd !== 0) problems.push(`step ${i + 1} is not a zero-cost read`);
     if (s.stop.trim().length < 12) problems.push(`step ${i + 1} has no stop rule`);
     if (banned.test(s.text) || banned.test(s.stop)) problems.push(`step ${i + 1} instructs an on-chain action`);
@@ -285,4 +438,16 @@ export function checkPlan(steps: FarmStep[]): string[] {
     if (line.length < 20 || line.length > 600) problems.push(`step ${i + 1} board line is ${line.length} chars`);
   });
   return problems;
+}
+// The contract the page and the tests both rely on: the scenario's study time is
+// exactly the sum of this row's seven steps, and the decision is one of four.
+export function checkScenario(row: Row): string[] {
+  const steps = buildFarmSteps(row);
+  const sc = buildScenario(row);
+  const problems: string[] = [];
+  const sum = steps.reduce((a, s) => a + s.minutes, 0);
+  if (sum !== sc.assumptions.study_minutes) problems.push(`steps sum ${sum}, scenario says ${sc.assumptions.study_minutes}`);
+  if (["TRACE", "RECHECK", "OBSERVE", "STUDY"].indexOf(sc.decision) < 0) problems.push(`unknown decision ${sc.decision}`);
+  if (steps.length !== 7) problems.push(`${steps.length} steps`);
+  return problems.concat(checkPlan(steps));
 }

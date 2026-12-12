@@ -102,11 +102,24 @@ const payload = {
   as_of: radar.summary.as_of,
   summary: radar.summary,
   validation: radar.validation,
-  // The page reads the structured steps, so it can show time, cost and stop apart.
   // The page reads the structured steps (text, minutes, cost, stop, evidence,
   // phase) and the reproducible scenario beside each row.
   rows: radar.rows.map((r) => ({ ...r, farm_steps: plans.get(r.slug) ?? buildFarmSteps(r), scenario: scenarios.get(r.slug) ?? buildScenario(r) })),
-  excluded: radar.excluded,
+  // Excluded rows carry the snapshot's own fields, joined by slug, so the two
+  // exclusion tables can be searched and shown. A field the snapshot leaves empty
+  // stays null here; nothing is filled in.
+  excluded: radar.excluded.map((e) => {
+    const p = snap.protocols.find((q: { slug: string }) => q.slug === e.slug);
+    return {
+      ...e,
+      tvl_usd: p ? p.tvl_usd : null,
+      mcap_usd: p ? p.mcap_usd : null,
+      chains: p ? p.chains : null,
+      symbol: p ? p.symbol : null,
+      gecko_id: p ? p.gecko_id : null,
+      category: e.category ?? (p ? p.category : null),
+    };
+  }),
   // The second estimate: coefficients, folds and the resample spread, so the
   // page can read them without recomputing anything.
   refit: radar.refit,

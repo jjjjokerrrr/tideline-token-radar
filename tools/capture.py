@@ -80,6 +80,33 @@ def main():
         expected_basis = sum(1 for r in board["rows"] if r["slug"] in basis)
         if expected_basis == 0:
             sys.exit("capture: the board has no Basis Trading rows; the filtered view cannot be captured")
+        # The values the page must show come from the generated board, not from
+        # literals: the Axis row and its rank, and the filtered group median under
+        # the same rule the page uses (sort, then (a+b+1)//2 for an even count).
+        axis = next((r for r in board["rows"] if r["slug"] == "axis"), None)
+        if axis is None:
+            sys.exit("capture: board.json has no axis row; the detail view cannot be captured")
+        axis_value = f"${axis['implied_value_usd']:,}"
+        axis_rank = f"#{axis['rank']}"
+        basis_values = sorted(r["implied_value_usd"] for r in board["rows"] if r["slug"] in basis)
+        n = len(basis_values)
+        basis_median = basis_values[(n - 1) // 2] if n % 2 else (basis_values[n // 2 - 1] + basis_values[n // 2] + 1) // 2
+        basis_median_text = f"${basis_median:,}"
+        # board.json carries only slug, name, rank, implied_value_usd and farm_steps.
+        # The paper budget lives in data.js, so read the generated page data as text
+        # (window.TIDELINE = {...};) and parse the JSON after that prefix. No eval.
+        data_js = (index.parent.parent / "data.js").read_text(encoding="utf-8")
+        marker = "window.TIDELINE = "
+        start = data_js.index(marker) + len(marker)
+        payload = data_js[start:].strip()
+        if payload.endswith(";"):
+            payload = payload[:-1]
+        page_data = json.loads(payload)
+        axis_full = next((r for r in page_data["rows"] if r["slug"] == "axis"), None)
+        if axis_full is None:
+            sys.exit("capture: data.js has no axis row; the detail view cannot be captured")
+        budget = round(float(axis_full["scenario"]["break_even_usd"]), 2)
+        budget_text = f"${budget:,.2f}"
         url = index.as_uri()
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
@@ -108,10 +135,17 @@ def main():
                 page.wait_for_selector("#row:not([hidden])", timeout=5000)
                 settle(page)
                 detail = page.inner_text("#row")
-                for needle in ("19,790,867", "ZEROBASE", "131.16"):
+                for needle in (axis_value, axis_rank, "ZEROBASE", budget_text):
                     if needle not in detail:
-                        sys.exit(f"capture: the detail view lacks {needle!r}")
-                steps = page.eval_on_selector_all("#row .steps > li", "els => els.length")
+                        sys.exit(f"capture: the detail view lacks {needle!r} (Axis {axis_value}, rank {axis_rank}, break-even {budget_text})")
+                w_val = page.inner_text("#w-val").strip()
+                w_rank = page.inner_text("#w-rank").strip()
+                b_be = page.inner_text("#b-be").strip()
+                if w_val != axis_value or not w_rank.startswith(axis_rank + " "):
+                    sys.exit(f"capture: sandbox shows {w_val!r} / {w_rank!r}, board says {axis_value} / {axis_rank}")
+                if b_be != budget_text:
+                    sys.exit(f"capture: budget shows {b_be!r}, data.js says {budget_text}")
+                steps = page.eval_on_selector_all("#row .steps > li", "els => els.filter(e => e.offsetHeight > 0).length")
                 if steps != 7:
                     sys.exit(f"capture: the plan shows {steps} steps, expected 7")
                 page.screenshot(path=str(outdir / "2-detail.png"))
@@ -128,9 +162,9 @@ def main():
                 if page.get_attribute("#fbar", "hidden") is not None:
                     sys.exit("capture: the filter bar is hidden while a filter is active")
                 bar = page.inner_text("#fbar")
-                if "13,793,730" not in bar:
-                    sys.exit(f"capture: the filter bar lacks the median value: {bar!r}")
-                page.mouse.move(1430, 950)
+                if basis_median_text not in bar:
+                    sys.exit(f"capture: the filter bar lacks the median {basis_median_text}: {bar!r}")
+                page.mouse.move(1436, 956)
                 page.wait_for_timeout(150)
                 page.screenshot(path=str(outdir / "3-filtered.png"))
                 print("capture: basis trading rows:", count, "| filter bar:", bar.replace("\n", " ")[:120])

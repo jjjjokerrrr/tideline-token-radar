@@ -212,6 +212,9 @@ export interface Row {
     rank: number;
     log_prediction: number;
     decomposition: { intercept: number; size: number; chains: number; category: number; categoryName: string | null };
+    // The factor layer, so a reader can rebuild the dollars term by term.
+    factors: { g: number; m: number; log_g: number; log_m: number; log_sum: number; base_log: number; base_value: number; value_exact: number; change_raw: number | null; days_raw: number | null };
+    factors_applied: boolean;
     components: { feature: string; raw: number; z: number; contribution: number }[];
     category_peers: number;
     weak_evidence: boolean;
@@ -320,7 +323,7 @@ export function buildRadar(snap: Snapshot) {
   for (const p of protocols) {
     if (p.gecko_id != null || p.symbol != null) {
       if (!(num(p.mcap_usd) > 0)) {
-        excluded.push({ slug: p.slug, name: p.name, category: p.category, kind: "has_token", reason: "records a token (gecko_id='" + String(p.gecko_id) + "', symbol='" + String(p.symbol) + "') but no market cap: the protocol already has a token, so it is not a launch candidate" });
+        excluded.push({ slug: p.slug, name: p.name, category: p.category, kind: "has_token", reason: "snapshot records " + (p.gecko_id ? "gecko_id='" + String(p.gecko_id) + "'" : "symbol='" + String(p.symbol) + "'") + " but reports no market cap; excluded from launch candidates" });
         continue;
       }
     }
@@ -400,7 +403,7 @@ export function buildRadar(snap: Snapshot) {
   // The refit trains and scores on the same 128-row library, minus excluded classes.
   const refitLib = pricedLibrary(snap);
   const train = testPopulation(refitLib, asOf);
-  const fit = fitRefit(train, false);
+  const fit = fitRefit(train, true);
   const boot = bootstrap(train, rows.map((r) => ({ slug: r.slug, category: r.category, chains: r.chains, tvl: r.raw.tvl_usd, age: r.age.status === "known" ? r.age.days : null, change: r.raw.change_7d })), 120);
   const bandOf = new Map(boot.bands.map((b) => [b.slug, b]));
   for (const r of rows) {
@@ -415,6 +418,12 @@ export function buildRadar(snap: Snapshot) {
       implied_value_usd: d.value,
       rank: 0,
       log_prediction: d.predictionLog,
+      factors: {
+        g: d.g, m: d.m, log_g: d.log_g, log_m: d.log_m, log_sum: d.log_sum,
+        base_log: d.base_log, base_value: d.base_value, value_exact: d.value_exact,
+        change_raw: r.raw.change_7d, days_raw: r.age.status === "known" ? r.age.days : null,
+      },
+      factors_applied: true,
       decomposition: { intercept: d.intercept, size: d.size, chains: d.chains, category: d.category, categoryName: d.categoryName },
       components: d.components,
       category_peers: sameCat.length,
@@ -444,11 +453,20 @@ export function buildRadar(snap: Snapshot) {
     categories: fit.categories.length,
     coefficients: { intercept: fit.intercept, size: fit.size, chains: fit.chains, byCategory: fit.byCategory },
     means: fit.means, sd: fit.sd,
+    target: "ln(mcap/1e7) - ln G - ln M; prediction multiplies 1e7 * exp(log) * G * M",
+    factors: {
+      G: "sqrt(1 + clip(change_7d, -50, 50)/100); 1 when change_7d is missing",
+      M: "clip(((180 + days)/545)^0.2, 0.8, 1.2); 1 when the tracking start is missing",
+      note: "days is the listed-tracking-age proxy, not a true pre-token history",
+    },
+    version: "v3: TVL, 7-day change and tracking age all act on the value through bounded G and M; the folds and the 120 resamples use the same code path; ablation is the v2 fit with G = M = 1",
+    selection_note: "chosen after exploring this snapshot: compare the folds below before trusting the ordering",
+    ablation: { name: "v2 (G=M=1)", note: "same ridge, factors switched off" },
     ridge: { intercept: 0, size: 3, chains: 3, category: 5 },
     last_max_delta: fit.maxDelta,
     folds,
     bootstrap: { reps: boot.reps, seed: boot.seed },
-    methodology: "y = ln(mcap/1e7) on an intercept, standardised ln(TVL/1e8), standardised ln(1 + deduplicated chains) and one 0/1 column per training category; ridge diag(0,3,3,5,...), 20 weighted least-squares passes, Huber weights at ln3. The legacy value is kept and shown beside it.",
+    methodology: "v3 fits y = ln(mcap/1e7) - ln G - ln M on an intercept, standardised ln(TVL/1e8), standardised ln(1 + deduplicated chains) and one 0/1 column per training category; ridge diag(0,3,3,5,...), 20 weighted least-squares passes, Huber weights at ln3, and G x M multiplied back once at prediction. The V2 comparison fits raw ln(mcap/1e7) with G = M = 1. The legacy value is kept and shown beside it.",
   };
   return {
     rows, excluded, refit,
