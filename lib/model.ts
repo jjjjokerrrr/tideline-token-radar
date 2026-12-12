@@ -1,0 +1,470 @@
+// lib/model.ts - token-radar conditional implied value (Node 22 native TS, no deps).
+//
+// value = TVL * c^w * s^(1-w), rounded to whole US dollars
+//   c = ordinary median of same-category mcap/TVL peers
+//   s = median of the 15 peers nearest in |ln(TVL ratio)| (slug breaks ties)
+//   n = peer count, w = n/(n+5)  (w = 0 with no peers)
+// Conditional: what a token would plausibly be worth IF the protocol's snapshot
+// record held and a token carved that value out. No launch is claimed.
+//
+// Identity: gecko_id is the dedupe key first, then symbol; a non-empty gecko_id
+// OR a non-empty shared symbol excludes a peer. Dates use as_of alone.
+
+export interface RawProtocol {
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  change_7d: number | null;
+  mcap_usd: number | null;
+  listed_at: string | null;
+  gecko_id: string | null;
+  symbol: string | null;
+}
+
+export interface Snapshot {
+  as_of: string;
+  source: string;
+  floor_usd: number;
+  protocols: RawProtocol[];
+  watchlist: string[];
+}
+
+const CAP_USD = 1e14; // rules' per-row ceiling
+const CLIP_PCT = 50;
+
+export const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
+export const num = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) ? x : NaN);
+const r6 = (x: number): number => Math.round(x * 1e6) / 1e6;
+
+export function median(xs: number[]): number {
+  if (!xs.length) return NaN;
+  const a = xs.slice().sort((p, q) => p - q);
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+}
+
+export function quantile(xs: number[], f: number): number {
+  if (!xs.length) return NaN;
+  const a = xs.slice().sort((p, q) => p - q);
+  const pos = clamp(f, 0, 1) * (a.length - 1);
+  const lo = Math.floor(pos), hi = Math.ceil(pos);
+  return a[lo] + (a[hi] - a[lo]) * (pos - lo);
+}
+
+// ---------------------------------------------------------------- primitives
+
+const VERSION_SUFFIX = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
+const EXCHANGES = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
+const word = (w: string) => new RegExp("(^|[^a-z])" + w + "([^a-z]|$)", "i");
+const BRIDGE_CATS = new Set(["Bridge", "Canonical Bridge", "Cross Chain Bridge"]);
+// Only the legacy derivative classes. The watchlist's own definition excludes
+// Bridge, Canonical Bridge, Liquid Staking, Liquid Restaking, Restaked BTC and
+// CEX - and nothing else - so those are the only categories screened on shape.
+const LEGACY_DERIV_CATS = new Set(["Liquid Staking", "Liquid Restaking", "Restaked BTC", "CEX"]);
+
+export interface Age { days: number | null; status: "known" | "unknown"; note: string }
+
+export function ageOf(p: RawProtocol, asOf: string): Age {
+  if (!p.listed_at) return { days: null, status: "unknown", note: "listed_at is null: tracking age unknown, never imputed" };
+  const d = (Date.parse(asOf + "T00:00:00Z") - Date.parse(p.listed_at + "T00:00:00Z")) / 864e5;
+  if (!Number.isFinite(d) || d < 0) return { days: null, status: "unknown", note: "listed_at '" + p.listed_at + "' is not a usable date before as_of: age unknown" };
+  return { days: +d.toFixed(2), status: "known", note: Math.round(d) + " days tracked before " + asOf };
+}
+
+export function clip7d(x: number | null): { value: number; clipped: boolean; status: "known" | "unknown" } {
+  if (typeof x !== "number" || !Number.isFinite(x)) return { value: 0, clipped: false, status: "unknown" };
+  return { value: clamp(x, -CLIP_PCT, CLIP_PCT), clipped: Math.abs(x) > CLIP_PCT, status: "known" };
+}
+
+export interface Classified { in: boolean; kind: string; reason: string; versioned: boolean; versionRank: number; because?: string }
+
+export function classify(p: RawProtocol, watch: Set<string>, family: Map<string, RawProtocol[]>): Classified {
+  const cat = p.category ?? "";
+  const name = p.name.trim();
+  const v = VERSION_SUFFIX.exec(p.name);
+  const versioned = v != null;
+  const versionRank = v ? Number(v[1].replace(/[vV]/, "")) || 1 : 1;
+  const base = { in: false, versioned, versionRank };
+  const tokened = p.gecko_id != null || p.symbol != null;
+
+  // 1. A watchlist row is always a subject: the house's rule already screened it.
+  if (watch.has(p.slug)) return { ...base, in: true, kind: "subject", reason: "on the house watchlist: records no token and no wrapped/staked/bridge/exchange marker" };
+
+  // 2. An existing token excludes a row. Recorded fact only, never inferred.
+  if (tokened) {
+    const sibs = (family.get(p.slug) ?? []).filter((q) => q.slug !== p.slug);
+    const newerTokened = sibs.some((q) => versionedOf(q) && versionRankOf(q) > versionRank);
+    return { ...base, in: false, kind: "has_token", reason: "records a token (gecko_id='" + String(p.gecko_id) + "', symbol='" + String(p.symbol) + "')" + (newerTokened ? "; a newer sibling line of the same family is also tracked" : "") };
+  }
+
+  // 3. Shape markers, drawn only from fields the snapshot carries.
+  if (word("wrapped").test(name)) return { ...base, in: false, kind: "wrapped", reason: "name carries a 'wrapped' word: a wrapped product of a token that trades" };
+  if (word("staked").test(name) || word("staking").test(name)) return { ...base, in: false, kind: "wrapped", reason: "name carries a 'staked'/'staking' word: a derivative of a token that trades" };
+  if (LEGACY_DERIV_CATS.has(cat)) return { ...base, in: false, kind: "derivative", reason: "category '" + cat + "' is a staked, restaked or exchange line tracked beside a token that trades" };
+  if (BRIDGE_CATS.has(cat)) return { ...base, in: false, kind: "bridge", reason: "category '" + cat + "': a bridge locks or mirrors a token that trades rather than issuing one" };
+  if (EXCHANGES.test(name)) return { ...base, in: false, kind: "exchange", reason: "name begins with an exchange's name: an exchange line, not an issuer" };
+
+  // 4. A version line: the newest token-free member of the family holds the
+  //    slot. The family is taken whole, ITSELF INCLUDED, so the winner is never
+  //    chosen from a set that already excluded it.
+  const familyRows = family.get(p.slug) ?? [p];
+  if (versioned || familyRows.length > 1) {
+    const keeper = familyKeeper(familyRows, watch);
+    if (keeper && keeper.slug === p.slug) {
+      const others = familyRows.filter((q) => q.slug !== p.slug).map((q) => q.slug);
+      return { ...base, in: true, kind: "version", reason: others.length ? "newest token-free line of " + others.join(", ") : "the family's only line" };
+    }
+    return { ...base, in: false, kind: "version", reason: "older line: " + (keeper ? keeper.slug : "a qualifying sibling") + " is the newest token-free member of its family" };
+  }
+  return { ...base, in: true, kind: "subject", reason: "records no token and carries no wrapped, staked, bridge, exchange or version marker" };
+}
+
+const versionedOf = (q: RawProtocol): boolean => VERSION_SUFFIX.test(q.name);
+
+// Does a protocol carry one of the shape markers that keep it off the board?
+// The same tests classify() applies, so a family winner can never be a row
+// that classify() would then reject for a second reason.
+function shapeExcluded(q: RawProtocol): boolean {
+  const cat = q.category ?? "";
+  const name = q.name.trim();
+  return word("wrapped").test(name) || word("staked").test(name) || word("staking").test(name) ||
+    LEGACY_DERIV_CATS.has(cat) || BRIDGE_CATS.has(cat) || EXCHANGES.test(name) || word("wrapped").test(cat) ||
+    /staked|wrapped|restaked/i.test(cat);
+}
+
+// The one member of a family that may hold the board slot. The family is
+// passed WHOLE, self included. Order, in the spirit of the house watchlist:
+//   1. a watchlist row wins (the house's own screen already kept it);
+//   2. then the highest version number, then the highest TVL, then the slug;
+//   3. only token-free members that pass the shape screens qualify, so a family
+//      whose current line records a token yields no winner and nothing is
+//      invented for it. A one-member family is that member.
+export function familyKeeper(fam: RawProtocol[], watch?: Set<string>): RawProtocol | null {
+  const qualifies = (q: RawProtocol) => q.gecko_id == null && q.symbol == null && !shapeExcluded(q);
+  const free = fam.filter(qualifies);
+  if (!free.length) return null;
+  const watched = watch ? free.filter((q) => watch.has(q.slug)) : [];
+  const pool = watched.length ? watched : free;
+  return pool.slice().sort((a, b) =>
+    versionRankOf(b) - versionRankOf(a) || b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1))[0] ?? null;
+}
+const versionRankOf = (q: RawProtocol): number => {
+  const v = VERSION_SUFFIX.exec(q.name);
+  return v ? Number(v[1].replace(/[vV]/, "")) || 1 : 1;
+};
+
+// ---------------------------------------------------------------- rows
+
+export interface Peer {
+  slug: string;
+  name: string;
+  category: string | null;
+  tvl_usd: number;
+  mcap_usd: number;
+  multiple: number;
+  isMedian?: boolean;
+}
+
+export interface Row {
+  rank: number | null;
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  raw: { tvl_usd: number; change_7d: number | null; listed_at: string | null; mcap_usd: null; gecko_id: null; symbol: null };
+  as_of: string;
+  age: Age;
+  change: { raw: number | null; clipped: number; status: "known" | "unknown"; note: string };
+  on_watchlist: boolean;
+  kind: string;
+  implied_value_usd: number;
+  evidence: {
+    formula: string;
+    c: number;
+    s: number;
+    n: number;
+    w: number;
+    nearest_n: number;
+    category_basis: string;
+    size_basis: string;
+    category_sample: Peer[];
+    nearest_sample: Peer[];
+    c_median_object: string | null;
+    s_median_object: string | null;
+    interval_p25_p75: { low: number; high: number; basis: string };
+    confidence: "high" | "medium" | "low";
+    confidence_reason: string;
+  };
+  signals: { momentum_7d: string; tracking_age: string; note: string };
+}
+
+// the peer rule, shared by the live model and the leave-one-out test
+function peersOf(target: RawProtocol, candidates: RawProtocol[]): RawProtocol[] {
+  const sym = target.symbol ?? null;
+  const gid = target.gecko_id ?? null;
+  return candidates.filter((q) => {
+    if (q.slug === target.slug) return false;
+    if (gid && q.gecko_id && q.gecko_id === gid) return false;
+    if (sym && q.symbol && q.symbol === sym) return false;
+    return true;
+  });
+}
+
+const mult = (q: RawProtocol): number => q.mcap_usd! / q.tvl_usd;
+
+function cOf(target: RawProtocol, peers: RawProtocol[]): { c: number; n: number; sample: RawProtocol[] } {
+  const cat = target.category ?? null;
+  if (cat == null) return { c: NaN, n: 0, sample: [] };
+  const same = peers.filter((q) => q.category === cat);
+  return { c: median(same.map(mult)), n: same.length, sample: same };
+}
+
+function sOf(target: RawProtocol, peers: RawProtocol[], k = 15): { s: number; n: number; sample: RawProtocol[] } {
+  const d = (q: RawProtocol) => Math.abs(Math.log(q.tvl_usd / target.tvl_usd));
+  const near = peers.slice().sort((a, b) => d(a) - d(b) || (a.slug < b.slug ? -1 : 1)).slice(0, k);
+  return { s: median(near.map(mult)), n: near.length, sample: near };
+}
+
+// The live rule. n counts SAME-CATEGORY peers (cc.n), never the whole pool: the
+// weight belongs to the group whose median c is the category median. With no
+// same-category peer n = 0, w = 0 and the value is the size median alone.
+function valueOf(target: RawProtocol, candidates: RawProtocol[]) {
+  const peers = peersOf(target, candidates);
+  const cc = cOf(target, peers);
+  const ss = sOf(target, peers);
+  const n = cc.n;
+  const w = n / (n + 5);
+  const c = n > 0 && Number.isFinite(cc.c) ? cc.c : NaN;
+  const logV = n > 0 && Number.isFinite(c)
+    ? Math.log(target.tvl_usd) + w * Math.log(c) + (1 - w) * Math.log(ss.s)
+    : Math.log(target.tvl_usd) + Math.log(ss.s);
+  const value = clamp(Math.exp(logV), 1, CAP_USD);
+  return { peers, cc, ss, n, w, c, s: ss.s, logV, value };
+}
+
+// Peer multiples stay at full precision: rounding here would reorder a median.
+const toPeers = (xs: RawProtocol[]): Peer[] =>
+  xs.map((q) => ({ slug: q.slug, name: q.name, category: q.category, tvl_usd: q.tvl_usd, mcap_usd: q.mcap_usd as number, multiple: mult(q) }));
+
+// Sort by the multiple, then mark the middle row (both middle rows when the
+// count is even, where the median is their mean). Sorting makes the choice
+// independent of the order the snapshot happened to store.
+function markMedian(peers: Peer[]): Peer[] {
+  const sorted = peers.slice().sort((a, b) => b.multiple - a.multiple || (a.slug < b.slug ? -1 : 1));
+  const n = sorted.length;
+  const mid = n === 0 ? [] : n % 2 === 1 ? [sorted[(n - 1) / 2].slug] : [sorted[n / 2 - 1].slug, sorted[n / 2].slug];
+  return peers.map((p) => ({ ...p, isMedian: mid.indexOf(p.slug) >= 0 }));
+}
+
+// ---------------------------------------------------------------- board + exits
+
+export interface Excluded { slug: string; name: string; category: string | null; kind: string; reason: string }
+
+// Identity family: the name with its version suffix stripped, so aave-v2 and
+// aave-v4 are one family and a version-suffixed row is never treated as
+// unrelated to its base name.
+function familyMap(protocols: RawProtocol[]): Map<string, RawProtocol[]> {
+  const keyOf = (p: RawProtocol) => p.name.replace(VERSION_SUFFIX, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const groups = new Map<string, RawProtocol[]>();
+  for (const p of protocols) {
+    const k = keyOf(p);
+    const l = groups.get(k) ?? [];
+    l.push(p);
+    groups.set(k, l);
+  }
+  const out = new Map<string, RawProtocol[]>();
+  for (const p of protocols) out.set(p.slug, groups.get(keyOf(p)) ?? []);
+  return out;
+}
+
+export function buildRadar(snap: Snapshot) {
+  const asOf = snap.as_of;
+  const watch = new Set(snap.watchlist);
+  const protocols = snap.protocols;
+  // reference library: every protocol with a recorded token, positive mcap and TVL
+  const library = protocols.filter((p) => (p.gecko_id != null || p.symbol != null) && num(p.mcap_usd) > 0 && num(p.tvl_usd) > 0);
+  // dedupe the library by gecko_id first, then symbol (largest TVL wins)
+  const seenG = new Set<string>(), seenS = new Set<string>();
+  const lib: RawProtocol[] = [];
+  for (const p of library.slice().sort((a, b) => b.tvl_usd - a.tvl_usd)) {
+    if (p.gecko_id) { if (seenG.has(p.gecko_id)) continue; seenG.add(p.gecko_id); }
+    if (p.symbol) { if (seenS.has(p.symbol)) continue; seenS.add(p.symbol); }
+    lib.push(p);
+  }
+  const fam = familyMap(protocols);
+  const excluded: Excluded[] = [];
+  const candidates: RawProtocol[] = [];
+  for (const p of protocols) {
+    if (p.gecko_id != null || p.symbol != null) {
+      if (!(num(p.mcap_usd) > 0)) {
+        excluded.push({ slug: p.slug, name: p.name, category: p.category, kind: "has_token", reason: "records a token (gecko_id='" + String(p.gecko_id) + "', symbol='" + String(p.symbol) + "') but no market cap: the protocol already has a token, so it is not a launch candidate" });
+        continue;
+      }
+    }
+    const c = classify(p, watch, fam);
+    if (c.in) candidates.push(p);
+    else excluded.push({ slug: p.slug, name: p.name, category: p.category, kind: c.kind, reason: c.reason });
+  }
+  const rows: Row[] = candidates.map((p) => {
+    const v = valueOf(p, lib);
+    const catMults = v.cc.sample.map(mult);
+    const nearMults = v.ss.sample.map(mult);
+    const hasCat = v.n > 0 && Number.isFinite(v.c);
+    const wM = hasCat ? v.w : 0;
+    // The band always uses each group's own 25th/75th percentile multiples, so
+    // a row with no same-category peer still gets a real size-group band.
+    const q = (xs: number[], f: number, fallback: number) => { const x = quantile(xs, f); return Number.isFinite(x) && x > 0 ? Math.log(x) : Math.log(fallback); };
+    const loLog = wM * q(catMults, 0.25, hasCat ? v.c : v.s) + (1 - wM) * q(nearMults, 0.25, v.s);
+    const hiLog = wM * q(catMults, 0.75, hasCat ? v.c : v.s) + (1 - wM) * q(nearMults, 0.75, v.s);
+    const age = ageOf(p, asOf);
+    const ch = clip7d(p.change_7d);
+    const catSample = markMedian(toPeers(v.cc.sample));
+    const nearSample = markMedian(toPeers(v.ss.sample));
+    // Confidence is set by the same-category sample size: >=8 strong, >=3 medium,
+    // otherwise weak. It never changes the estimate.
+    const confidence: Row["evidence"]["confidence"] = v.n >= 8 ? "high" : v.n >= 3 ? "medium" : "low";
+    const nText = hasCat ? String(v.n) : "0 (no same-category peer: w = 0)";
+    const intervalLow = Math.max(1, Math.round(Math.exp(Math.log(p.tvl_usd) + loLog)));
+    const intervalHigh = Math.max(1, Math.round(Math.exp(Math.log(p.tvl_usd) + hiLog)));
+    return {
+      rank: null,
+      slug: p.slug, name: p.name, category: p.category, chains: p.chains,
+      raw: { tvl_usd: p.tvl_usd, change_7d: p.change_7d, listed_at: p.listed_at, mcap_usd: p.mcap_usd, gecko_id: p.gecko_id, symbol: p.symbol },
+      as_of: asOf, age,
+      change: { raw: p.change_7d, clipped: ch.value, status: ch.status, note: ch.status === "unknown" ? "change_7d is null: momentum unknown, shown as unknown and never invented" : (ch.clipped ? "change_7d " + p.change_7d + "% clipped to " + ch.value + "%" : "change_7d " + p.change_7d + "%") },
+      on_watchlist: watch.has(p.slug), kind: "subject",
+      implied_value_usd: Math.max(1, Math.round(v.value)),
+      evidence: {
+        formula: hasCat
+          ? "TVL x c^w x s^(1-w) = " + p.tvl_usd + " x " + v.c + "^" + v.w + " x " + v.s + "^" + (1 - v.w) + " = " + v.value
+          : "TVL x s (w = 0) = " + p.tvl_usd + " x " + v.s + " = " + v.value,
+        // c, s and w keep full floating-point precision here; only prose rounds.
+        c: hasCat ? v.c : null, s: v.s, n: v.n, w: v.w, nearest_n: v.ss.n,
+        category_basis: p.category == null
+          ? "the snapshot records no category for this protocol, so there is no same-category group: w = 0 and the value is the size median alone"
+          : v.n === 0
+            ? "category '" + p.category + "': no same-category peer in the reference library, so w = 0 and the value is the size median alone"
+            : "category '" + p.category + "': " + v.n + " same-category peers, ordinary median of their mcap/TVL",
+        size_basis: "the " + v.ss.n + " peers nearest in |ln(TVL ratio)| (slug breaks ties), ordinary median of their mcap/TVL",
+        category_sample: catSample, nearest_sample: nearSample,
+        c_median_object: catSample.find((x) => x.isMedian)?.slug ?? null,
+        s_median_object: nearSample.find((x) => x.isMedian)?.slug ?? null,
+        interval_p25_p75: {
+          low: intervalLow, high: intervalHigh,
+          basis: "the same log blend of each group's own 25th/75th percentile multiples: the category group when w > 0, the size group when w = 0. A readability band, not a confidence interval",
+        },
+        confidence,
+        confidence_reason: "same-category sample n = " + nText + " (>=8 strong, >=3 medium, below that weak) with " + v.ss.n + " size peers behind s",
+      },
+      signals: {
+        momentum_7d: ch.status === "unknown" ? "unknown" : ch.value + "% (7-day TVL change)",
+        tracking_age: age.status === "unknown" ? "unknown" : Math.round(age.days as number) + " days",
+        note: "the seven-day change and the tracking age are risk and action signals; they never move the estimate",
+      },
+    };
+  });
+  rows.sort((a, b) => b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : 1));
+  rows.forEach((r, i) => { r.rank = i + 1; });
+  const validation = validate(lib, asOf);
+  return {
+    rows, excluded,
+    summary: {
+      as_of: asOf, protocols: protocols.length, watchlist: watch.size,
+      candidates: rows.length, excluded: excluded.length,
+      watchlist_on_board: rows.filter((r) => r.on_watchlist).length,
+      library: lib.length, library_before_dedupe: library.length,
+      as_of_used: asOf,
+    },
+    validation,
+  };
+}
+
+// ---------------------------------------------------------------- B. leave-one-out
+
+export interface LooMetric { name: string; e: number; folded: number; within3x: number; n: number; note: string }
+
+type Mode = "tvl" | "cat" | "size" | "mix" | "adj";
+
+// One prediction of `target` from `others`, exactly the live rule; `adj` is
+// the mixed rule with volatility and tracking-age added to the size distance.
+function predict(mode: Mode, target: RawProtocol, others: RawProtocol[], asOf: string): number {
+  const peers = peersOf(target, others);
+  if (mode === "tvl") return target.tvl_usd * 1;
+  if (mode === "cat") {
+    const same = peers.filter((q) => q.category === target.category);
+    const c = same.length >= 3 ? median(same.map(mult)) : median(peers.map(mult));
+    return Number.isFinite(c) ? target.tvl_usd * c : target.tvl_usd;
+  }
+  if (mode === "size") {
+    const ss = sOf(target, peers);
+    return target.tvl_usd * (Number.isFinite(ss.s) ? ss.s : 1);
+  }
+  if (mode === "mix") return valueOf(target, others).value;
+  // adj: size distance gains 0.25*min(2,|ln((30+ageA)/(30+ageB))|) + 0.25*|cA-cB|/25,
+  // each term 0 when either side is unknown.
+  const cA = clip7d(target.change_7d).value;
+  const ageA = ageDays(target, asOf);
+  const d = (q: RawProtocol) => {
+    const ageB = ageDays(q, asOf);
+    const ageTerm = ageA != null && ageB != null ? 0.25 * Math.min(2, Math.abs(Math.log((30 + ageA) / (30 + ageB)))) : 0;
+    const chg = target.change_7d == null || q.change_7d == null ? 0 : (0.25 * Math.abs(clip7d(q.change_7d).value - cA)) / 25;
+    return Math.abs(Math.log(q.tvl_usd / target.tvl_usd)) + ageTerm + chg;
+  };
+  const near = peers.slice().sort((x, y) => d(x) - d(y) || (x.slug < y.slug ? -1 : 1)).slice(0, 15);
+  const ss = median(near.map(mult));
+  const cc = cOf(target, peers);
+  const n = cc.n, w = n / (n + 5);
+  const c = n > 0 && Number.isFinite(cc.c) ? cc.c : NaN;
+  return Number.isFinite(c)
+    ? Math.exp(Math.log(target.tvl_usd) + w * Math.log(c) + (1 - w) * Math.log(ss))
+    : Math.exp(Math.log(target.tvl_usd) + Math.log(ss));
+}
+
+// Tracking age in days, measured from snapshot.as_of to listed_at. A missing or
+// unusable listed_at returns null and contributes 0 to any distance.
+function ageDays(p: RawProtocol, asOf: string): number | null {
+  if (!p.listed_at) return null;
+  const d = (Date.parse(asOf + "T00:00:00Z") - Date.parse(p.listed_at + "T00:00:00Z")) / 864e5;
+  return Number.isFinite(d) && d >= 0 ? d : null;
+}
+
+// Every reference protocol is held out of its own peer set in turn; the error
+// is |ln(predicted/actual)|, its median is e, and the 3x count is the share
+// inside one order-of-magnitude band.
+export function validate(lib: RawProtocol[], asOf: string): { metrics: LooMetric[]; chosen: Mode; note: string } {
+  const metrics: LooMetric[] = [];
+  for (const mode of ["tvl", "cat", "size", "mix", "adj"] as Mode[]) {
+    const errs: number[] = [];
+    let within = 0, total = 0;
+    for (const target of lib) {
+      const others = lib.filter((q) => q.slug !== target.slug);
+      const pred = predict(mode, target, others, asOf);
+      if (!(pred > 0) || !Number.isFinite(pred)) continue;
+      total++;
+      const e = Math.abs(Math.log(pred / (target.mcap_usd as number)));
+      errs.push(e);
+      if (e <= Math.log(3)) within++;
+    }
+    const e = median(errs);
+    metrics.push({ name: mode, e: r6(e), folded: r6(Math.exp(e)), within3x: within, n: total, note: LOO_NOTE[mode] });
+  }
+  const mix = metrics.find((x) => x.name === "mix")!;
+  const adj = metrics.find((x) => x.name === "adj")!;
+  const chosen: Mode = adj.e <= mix.e ? "adj" : "mix";
+  return {
+    metrics, chosen,
+    note: "e = median |ln(predicted/actual)| over all " + mix.n + " reference protocols, each valued with itself and any peer sharing its gecko_id or symbol removed; folded = exp(e) is the typical error in multiples; within3x counts predictions inside one 3x band. adj is chosen only when its e is not worse than the plain mix.",
+  };
+}
+
+const LOO_NOTE: Record<Mode, string> = {
+  tvl: "implied value = TVL exactly: the naive baseline",
+  cat: "same-category median multiple, falling back to the whole-library median when a category has fewer than 3 peers",
+  size: "median multiple of the 15 nearest peers by |ln(TVL ratio)|",
+  mix: "the live rule: c^w * s^(1-w) with w = n/(n+5)",
+  adj: "the live rule with tracking age and 7-day change added to the size distance",
+};
+
+export default buildRadar;

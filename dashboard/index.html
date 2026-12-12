@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tideline — Token launch radar</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="nav">
+  <div class="nav-in">
+    <a class="brand" href="#" data-view="radar" aria-label="Tideline radar">
+      <svg class="mark" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <path class="m1" d="M2 22c4 0 5-9 9-9s5 13 9 13 5-11 9-11h3" />
+        <path class="m2" d="M2 27c4 0 5-6 9-6s5 9 9 9 5-8 9-8h3" />
+        <path class="m3" d="M2 17c4 0 5-6 9-6s5 9 9 9 5-7 9-7h3" />
+      </svg>
+      <span class="word">Tideline</span>
+    </a>
+    <nav class="tabs" role="tablist">
+      <button class="tab on" role="tab" data-view="radar" aria-selected="true">Radar</button>
+      <button class="tab" role="tab" data-view="method" aria-selected="false">Method</button>
+      <button class="tab" role="tab" data-view="exclusions" aria-selected="false">Exclusions</button>
+    </nav>
+    <div class="meta">
+      <span class="dot" title="No network use; data comes from data.js"></span>
+      <span>Offline</span>
+      <span class="sep">·</span>
+      <span class="snap">Snapshot <b id="nav-date">—</b></span>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section id="radar">
+    <div class="hero">
+      <div class="hero-l">
+        <div class="eyebrow">CONDITIONAL IMPLIED VALUE</div>
+        <h1>Token launch radar</h1>
+        <p class="lede">Ranked by modeled market cap if a token launched. Snapshot data cannot establish launch timing or rewards.</p>
+      </div>
+      <div class="hero-stats" id="hero-stats"></div>
+      <figure class="hero-fig">
+        <figcaption>Implied value by rank, log scale</figcaption>
+        <svg id="dist" viewBox="0 0 420 160" role="img" aria-label="Sorted implied value curve"></svg>
+      </figure>
+    </div>
+    <div class="tools">
+      <label class="search">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.2"/><path d="M9.2 9.2L13 13"/></svg>
+        <input id="q" type="search" placeholder="Search protocol, category, chain" autocomplete="off">
+      </label>
+      <select id="f-cat" aria-label="Category"></select>
+      <select id="f-chain" aria-label="Chain"></select>
+      <select id="f-ev" aria-label="Evidence">
+        <option value="">All evidence</option>
+        <option value="high">Strong (n ≥ 8)</option>
+        <option value="medium">Moderate (3–7)</option>
+        <option value="low">Thin (&lt; 3)</option>
+        <option value="nopeer">No category peer</option>
+      </select>
+      <label class="chk"><input id="f-watch" type="checkbox"> Watchlist only</label>
+      <span class="count" id="count">— rows</span>
+      <button class="clear" id="clear">Clear</button>
+    </div>
+    <div class="tablewrap">
+      <table class="grid" id="grid">
+        <thead><tr id="head"></tr></thead>
+        <tbody id="body"></tbody>
+      </table>
+      <div class="empty" id="empty" hidden>No protocol matches these filters. <button id="reset">Clear filters</button></div>
+    </div>
+    <p class="foot" id="foot"></p>
+  </section>
+  <section id="detail" hidden></section>
+  <section id="method" hidden></section>
+  <section id="exclusions" hidden></section>
+</main>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
