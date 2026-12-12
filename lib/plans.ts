@@ -325,6 +325,12 @@ function recheckDay(decision: string, age: number | null): number {
   return 30;
 }
 
+// UTC only: the re-read date comes from the snapshot as_of, never a clock.
+function recheckDate(asOf: string, days: number): string {
+  const t = Date.parse(asOf + "T00:00:00Z") + days * 864e5;
+  return isFinite(t) ? new Date(t).toISOString().slice(0, 10) : asOf;
+}
+
 export function buildFarmSteps(row: Row): FarmStep[] {
   const c = CLASS[familyOf(row)];
   const chain = row.chains[0] ?? "an unrecorded chain";
@@ -336,66 +342,57 @@ export function buildFarmSteps(row: Row): FarmStep[] {
   const f = sc.assumptions;
   const cap = money(f.simulated_capital_usd);
   const days = f.simulated_days;
-  const cash = money(cents(f.simulated_capital_usd * (f.annual_cost_pct / 100) * (days / 365) + f.extra_fee_usd));
+  const carry = cents(f.simulated_capital_usd * (f.annual_cost_pct / 100) * (days / 365));
+  const cash = money(cents(carry + f.extra_fee_usd));
   const total = money(cents(sc.break_even_usd));
   const mins = planMinutes(row);
   const tvl = row.raw.tvl_usd;
   const floor90 = Math.round(tvl * 0.9);
-  const band = row.refit.rank_band;
   const when = recheckDay(sc.decision, age);
-  const whenText = sc.decision === "TRACE" ? "in " + when + " days, after tracing peers"
-    : sc.decision === "RECHECK" ? "in " + when + " days: the last read was volatile or missing a field"
-    : sc.decision === "OBSERVE" ? "in " + when + " days, at 90 days tracked"
-    : "in " + when + " days (monthly read)";
+  const on = recheckDate(row.as_of, when);
+  const peer = row.refit.comparables[0];
+  const r0 = peer && peer.tvl_usd > 0 && peer.mcap_usd > 0 ? peer.mcap_usd / peer.tvl_usd : null;
+  const ratio = r0 == null ? null : (r0 < 0.01 ? r0.toPrecision(3) : r0.toFixed(2)) + "x";
+  const why = sc.decision === "TRACE" ? "peers first" : sc.decision === "RECHECK" ? "volatile or missing field" : sc.decision === "OBSERVE" ? "90-day floor" : "monthly read";
   const d: Draft[] = [];
   d.push({
-    stop: "Stop: TVL < " + usd(floor90) + " on re-read.",
-    text: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank + " on " + row.as_of + ". Re-read " + whenText + ".",
+    stop: "Stop: TVL under " + usd(floor90) + " (research assumption).",
+    text: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank + " at " + row.as_of + " snapshot; re-read " + on + ", " + why + ".",
   });
-  if (n === 0) {
-    d.push({
-      stop: "Stop if a peer appears with no recorded cap.",
-      text: "No " + cat + " comparables: the rank is structural, not a comparison.",
-    });
-  } else if (n < 3) {
-    d.push({
-      stop: "Stop if the peer cannot be validated now.",
-      text: "Only " + n + " " + cat + (n === 1 ? " comparable (" : " comparables (") + (row.refit.comparables[0]?.name ?? "the peer") + (n === 1 ? "); confirm its TVL and cap today." : "); confirm both today."),
-    });
-  } else {
-    d.push({
-      stop: "Stop if a peer drops figures today.",
-      text: n + " " + cat + " comparables, e.g. " + (row.refit.comparables[0]?.name ?? "the nearest") + "; confirm each reports TVL and cap today.",
-    });
-  }
+  d.push(n === 0
+    ? {
+        stop: "Stop: no verified peer yet.",
+        text: "No " + cat + " peer on record; find and verify one before comparing.",
+      }
+    : {
+        stop: "Stop if that peer cannot be checked.",
+        text: (n === 1 ? "Only peer " : "Nearest of " + n + ": ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio + " mcap/TVL" : " re-read") + "; verify it on the record.",
+      });
   d.push({
-    stop: "Stop if eligibility or unit is unstated.",
-    text: "Docs now: eligibility, " + c.metric + ", period; 'undisclosed' if absent.",
+    stop: "Stop if the clause names no unit or date.",
+    text: "Log the official clause: unit (" + c.metric + "), cut-off, who qualifies.",
   });
   d.push({
-    stop: "Stop if no exit terms are published.",
-    text: c.path + " Terms: route, lock, exit? Else 'unknown'.",
+    stop: "Stop if lock or exit terms are absent.",
+    text: c.path + " Record lock and exit terms, or 'unknown'.",
   });
   d.push({
-    stop: "Stop if a step needs a signature.",
+    stop: "Stop if a step asks for a signature.",
     text: c.sim(cap, days, cash),
   });
-  // Day 0 / 7 / 30: the same three figures read three times, so a reader can put
-  // the snapshot value beside the paper record instead of assuming a trend.
-  const nowTxt = chg == null ? "Day-0 7d missing (G=1)" : "Day-0 7d " + sign(chg);
+  const d7 = chg == null ? "7d missing, not zero" : "7d base " + sign(chg);
   d.push({
-    stop: "Stop if no unit, rule or date is stated.",
-    text: c.ledger.replace(/\.$/, "") + "; " + nowTxt + "; compare days 0, 7, 30.",
+    stop: "Stop if no rule, unit or date is logged.",
+    text: c.ledger.replace(/\.$/, "") + "; " + d7 + "; log from " + row.as_of + ", recheck +7d and +30d.",
   });
   d.push({
     stop: "Stop on unverified address, terms or fee.",
-    text: "After launch: official address, vesting terms; net payout vs " + total + ". Reward unknown.",
+    text: c.post.charAt(0).toUpperCase() + c.post.slice(1) + "; if a launch is announced, check the official address, who qualifies and the fee; net amount vs " + total + ".",
   });
   const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
   const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
   return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i] }));
 }
-
 // The board line: the action, its minutes, the $0 read and its stop rule.
 export function boardLine(s: FarmStep): string {
   const stop = String(s.stop || "").replace(/^\s*stop\s*[:\u2014\u2013-]?\s*/i, "").replace(/\.$/, "");
