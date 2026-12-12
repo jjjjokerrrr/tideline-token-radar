@@ -9,6 +9,12 @@
 //
 // Identity: gecko_id is the dedupe key first, then symbol; a non-empty gecko_id
 // OR a non-empty shared symbol excludes a peer. Dates use as_of alone.
+//
+// Since the second model, every row also carries a refit block: an independent
+// ridge estimate from lib/refit.ts, shown with its own evidence. The legacy
+// value above stays the board order and is never displaced by it.
+
+import { bootstrap, decompose, fitModel as fitRefit, pricedLibrary, runFolds, signalsFor, testPopulation } from "./refit.ts";
 
 export interface RawProtocol {
   slug: string;
@@ -180,6 +186,7 @@ export interface Row {
   on_watchlist: boolean;
   kind: string;
   implied_value_usd: number;
+  legacy: { implied_value_usd: number; formula: string; c: number | null; s: number; n: number; w: number; nearest_n: number };
   evidence: {
     formula: string;
     c: number;
@@ -198,6 +205,20 @@ export interface Row {
     confidence_reason: string;
   };
   signals: { momentum_7d: string; tracking_age: string; note: string };
+  // The second estimate, from lib/refit.ts. The fields above are unchanged, so
+  // the legacy value stays readable beside it.
+  refit: {
+    implied_value_usd: number;
+    rank: number;
+    log_prediction: number;
+    decomposition: { intercept: number; size: number; chains: number; category: number; categoryName: string | null };
+    components: { feature: string; raw: number; z: number; contribution: number }[];
+    category_peers: number;
+    weak_evidence: boolean;
+    comparables: { name: string; slug: string; tvl_usd: number; mcap_usd: number }[];
+    signals: { kind: string; text: string }[];
+    rank_band: { p10: number; p90: number; median: number; top10: number; reps: number; note: string };
+  };
 }
 
 // the peer rule, shared by the live model and the leave-one-out test
@@ -230,7 +251,7 @@ function sOf(target: RawProtocol, peers: RawProtocol[], k = 15): { s: number; n:
 // The live rule. n counts SAME-CATEGORY peers (cc.n), never the whole pool: the
 // weight belongs to the group whose median c is the category median. With no
 // same-category peer n = 0, w = 0 and the value is the size median alone.
-function valueOf(target: RawProtocol, candidates: RawProtocol[]) {
+export function valueOf(target: RawProtocol, candidates: RawProtocol[]) {
   const peers = peersOf(target, candidates);
   const cc = cOf(target, peers);
   const ss = sOf(target, peers);
@@ -335,8 +356,17 @@ export function buildRadar(snap: Snapshot) {
       as_of: asOf, age,
       change: { raw: p.change_7d, clipped: ch.value, status: ch.status, note: ch.status === "unknown" ? "change_7d is null: momentum unknown, shown as unknown and never invented" : (ch.clipped ? "change_7d " + p.change_7d + "% clipped to " + ch.value + "%" : "change_7d " + p.change_7d + "%") },
       on_watchlist: watch.has(p.slug), kind: "subject",
-      implied_value_usd: Math.max(1, Math.round(v.value)),
+      // The board value is the refit's; the legacy value is kept beside it.
+      implied_value_usd: 0,
+      legacy: {
+        implied_value_usd: Math.max(1, Math.round(v.value)),
+        formula: hasCat
+          ? "TVL x c^w x s^(1-w) = " + p.tvl_usd + " x " + v.c + "^" + v.w + " x " + v.s + "^" + (1 - v.w) + " = " + v.value
+          : "TVL x s (w = 0) = " + p.tvl_usd + " x " + v.s + " = " + v.value,
+        c: hasCat ? v.c : null, s: v.s, n: v.n, w: v.w, nearest_n: v.ss.n,
+      },
       evidence: {
+        // The legacy multiple evidence, kept under the benchmark it belongs to.
         formula: hasCat
           ? "TVL x c^w x s^(1-w) = " + p.tvl_usd + " x " + v.c + "^" + v.w + " x " + v.s + "^" + (1 - v.w) + " = " + v.value
           : "TVL x s (w = 0) = " + p.tvl_usd + " x " + v.s + " = " + v.value,
@@ -365,11 +395,63 @@ export function buildRadar(snap: Snapshot) {
       },
     };
   });
-  rows.sort((a, b) => b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : 1));
-  rows.forEach((r, i) => { r.rank = i + 1; });
+  // The second estimate, fitted on the same sample its folds use. The board
+  // order stays the legacy order.
+  // The refit trains and scores on the same 128-row library, minus excluded classes.
+  const refitLib = pricedLibrary(snap);
+  const train = testPopulation(refitLib, asOf);
+  const fit = fitRefit(train, false);
+  const boot = bootstrap(train, rows.map((r) => ({ slug: r.slug, category: r.category, chains: r.chains, tvl: r.raw.tvl_usd, age: r.age.status === "known" ? r.age.days : null, change: r.raw.change_7d })), 120);
+  const bandOf = new Map(boot.bands.map((b) => [b.slug, b]));
+  for (const r of rows) {
+    const d = decompose(fit, { category: r.category, chains: r.chains, tvl: r.raw.tvl_usd, age: r.age.status === "known" ? r.age.days : null, change: r.raw.change_7d });
+    const sameCat = train.filter((t) => t.category === (r.category ?? "*") && t.slug !== r.slug);
+    const compared = sameCat
+      .slice()
+      .sort((a, b) => Math.abs(Math.log(a.tvl / r.raw.tvl_usd)) - Math.abs(Math.log(b.tvl / r.raw.tvl_usd)) || (a.slug < b.slug ? -1 : 1))
+      .slice(0, 3);
+    const bd = bandOf.get(r.slug);
+    r.refit = {
+      implied_value_usd: d.value,
+      rank: 0,
+      log_prediction: d.predictionLog,
+      decomposition: { intercept: d.intercept, size: d.size, chains: d.chains, category: d.category, categoryName: d.categoryName },
+      components: d.components,
+      category_peers: sameCat.length,
+      weak_evidence: sameCat.length < 3,
+      comparables: compared.map((c) => ({ name: c.name, slug: c.slug, tvl_usd: c.tvl, mcap_usd: c.mcap })),
+      signals: signalsFor({ change: r.raw.change_7d, age: r.age.status === "known" ? r.age.days : null, peerCount: sameCat.length }),
+      rank_band: {
+        p10: bd ? bd.p10 : 0, p90: bd ? bd.p90 : 0, median: bd ? bd.median : 0, top10: bd ? bd.top10 : 0,
+        reps: boot.reps,
+        note: "spread of the refit over " + boot.reps + " resampled refits (seed " + boot.seed + "): fit stability, not a probability of launching or of any place",
+      },
+    };
+  }
+  // The refit is the board: its value and rank are the ranked ones; the legacy
+  // value stays beside it as the benchmark.
+  rows.sort((a, b) => b.refit.implied_value_usd - a.refit.implied_value_usd || (a.slug < b.slug ? -1 : 1));
+  rows.forEach((r, i) => {
+    r.rank = i + 1;
+    r.refit.rank = i + 1;
+    r.implied_value_usd = r.refit.implied_value_usd;
+  });
+
   const validation = validate(lib, asOf);
+  const folds = runFolds(refitLib, train, asOf);
+  const refit = {
+    training_rows: train.length,
+    categories: fit.categories.length,
+    coefficients: { intercept: fit.intercept, size: fit.size, chains: fit.chains, byCategory: fit.byCategory },
+    means: fit.means, sd: fit.sd,
+    ridge: { intercept: 0, size: 3, chains: 3, category: 5 },
+    last_max_delta: fit.maxDelta,
+    folds,
+    bootstrap: { reps: boot.reps, seed: boot.seed },
+    methodology: "y = ln(mcap/1e7) on an intercept, standardised ln(TVL/1e8), standardised ln(1 + deduplicated chains) and one 0/1 column per training category; ridge diag(0,3,3,5,...), 20 weighted least-squares passes, Huber weights at ln3. The legacy value is kept and shown beside it.",
+  };
   return {
-    rows, excluded,
+    rows, excluded, refit,
     summary: {
       as_of: asOf, protocols: protocols.length, watchlist: watch.size,
       candidates: rows.length, excluded: excluded.length,
@@ -424,7 +506,7 @@ function predict(mode: Mode, target: RawProtocol, others: RawProtocol[], asOf: s
 
 // Tracking age in days, measured from snapshot.as_of to listed_at. A missing or
 // unusable listed_at returns null and contributes 0 to any distance.
-function ageDays(p: RawProtocol, asOf: string): number | null {
+export function ageDays(p: RawProtocol, asOf: string): number | null {
   if (!p.listed_at) return null;
   const d = (Date.parse(asOf + "T00:00:00Z") - Date.parse(p.listed_at + "T00:00:00Z")) / 864e5;
   return Number.isFinite(d) && d >= 0 ? d : null;

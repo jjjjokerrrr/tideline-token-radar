@@ -4,115 +4,114 @@
 [![Rank](https://make.fun/badge/token-radar-01/jjjjokerrrr/tideline-token-radar/rank.svg)](https://make.fun/bounty/token-radar-01)
 [![Reward](https://make.fun/badge/token-radar-01/jjjjokerrrr/tideline-token-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
 
-An offline dashboard for the `make.fun` **token-radar-01** bounty. From a frozen DefiLlama
-snapshot it ranks protocols that do not record a token by a **conditional implied value**:
-what a token would plausibly be worth *if* the protocol's record held and a token carved
-that value out of it. It is not a forecast that a token will be issued, and it is not
-financial advice.
+An offline dashboard for the `make.fun` token-radar-01 bounty. It ranks protocols that
+record no token by a **conditional value**: what a token would be worth if the protocol's
+snapshot record held and a token carved that value out. It is not a forecast of launch
+timing, and nothing here promises a token or a reward.
 
-## Build and open
+![Board](screenshots/1-board.png)
 
-Node **22.18 or newer** (native TypeScript), no dependencies, no network:
+[Detail view](screenshots/2-detail.png) · [Filtered view](screenshots/3-filtered.png)
+
+## Run
+
+Node 22.18 or newer, no dependencies, no network:
 
 ```sh
-# reads /input/snapshot.json and writes /output; or pass your own paths
 node main.ts --input path/to/snapshot.json --output path/to/output
 ```
-
-That writes `board.json`, `data.js`, copies `dashboard/` and `screenshots/`, and builds
-`dossier.json` with the bundled `vendor/makefun-board.ts`. A run with fewer than three
-screenshots fails; pass `--preview` to skip only the dossier while previewing.
-
-Everything is offline and positional. After a `--preview` build, open the generated
-`output/dashboard/index.html` directly over `file://` — the page loads `../data.js` with a
-plain `<script>` tag. Keep `data.js`: it is the dashboard's only data source, and the page
-fetches nothing at run time.
-
-## Ten-row sample
-
 ```sh
-node tools/sample.ts --input path/to/snapshot.json
+node main.ts --input path/to/snapshot.json --output out --preview   # skip dossier, copy dashboard and available screenshots
 ```
 
-Prints one JSON object: eight ranked rows (including Axis, the rank-1 row, a non-watchlist
-candidate, a row with an unknown date and one with no category peer) plus the `wbtc` and
-`aave-v3` exclusion controls, with raw fields, evidence and leave-one-out metrics.
-
-## Screenshots
-
-Captured from the real page at 1440×960, Chromium offline over `file://`, with no edits:
-
-| Board | Axis detail | Filtered (Lending, by TVL) |
-| --- | --- | --- |
-| [![Board](screenshots/1-board.png)](screenshots/1-board.png) | [![Detail](screenshots/2-detail.png)](screenshots/2-detail.png) | [![Filtered](screenshots/3-filtered.png)](screenshots/3-filtered.png) |
-
-To recapture, with local Python Playwright and a local Chromium or Edge:
+`--preview` always skips the dossier (it does not require the screenshots); a normal run
+writes `board.json`, `data.js`, copies `dashboard/` and whatever `screenshots/` already holds, then builds
+`dossier.json` with `vendor/makefun-board.ts` and fails if fewer than three screenshots exist. Open `output/dashboard/index.html` directly over
+`file://`; it reads `../data.js` relative to `dashboard/index.html` and fetches nothing.
 
 ```sh
-python tools/capture.py --input path/to/snapshot.json
+node tools/sample.ts --input path/to/snapshot.json            # stdout
+node tools/sample.ts --input path/to/snapshot.json --out s.json
 ```
 
-The script builds the page with `--preview` into a temporary directory, opens it offline,
-asserts the expected rows and detail, and writes the three PNGs. It never edits the page.
+Ten protocols: Axis, rank 1, a row outside the watchlist, a missing tracking start, a
+missing 7-day change, no category peer, a fresh category, a rank fill, plus `wbtc` and
+`aave-v3` as exclusion controls with a null value and the recorded reason.
+
+To reproduce the three screenshots, install Python Playwright and a Chromium or Edge locally
+(no download happens inside the script):
+
+```sh
+python tools/capture.py --input path/to/snapshot.json --out screenshots
+```
+
+It builds with `--preview` into a temporary directory, opens the page offline at 1440×960 and
+writes `1-board.png` (207 rows), `2-detail.png` (Axis) and `3-filtered.png` (Basis Trading, 8
+rows). It never edits the page.
 
 ## The value
 
 ```
-implied value = TVL x c^w x s^(1-w)
-  c = median market-cap/TVL among protocols in the same category that record a token
-  s = median market-cap/TVL among the 15 protocols nearest in TVL
-  n = same-category peers, w = n/(n+5)   (w = 0 when there is no category peer)
+log = b0 + b1·z(ln(TVL/1e8)) + b2·z(ln(1+chains)) + b_category
+value = round(1e7 · exp(log))
 ```
 
-TVL is total value locked, not revenue. A size neighbour is a size comparison, not a peer.
-Multiples are shown rounded; the value uses the unrounded figures. The seven-day change and
-tracking age are kept as separate risk and revisit signals, never as part of the value.
+A ridge fit on ln(market cap / 1e7) over protocols that record a token with a positive market
+cap and TVL. Penalty diag(0,3,3,5,...), 20 weighted least-squares solves, the first
+unweighted, then Huber weights at 3x. Standardisation uses training moments only. The main value uses no age or 7-day change; only
+the optional-feature variant fills a missing age or 7-day value with a training mean plus a
+missing flag. The page shows each row's terms and the exact dollar step.
 
-## Selection and exclusions
+Samples: the **90** comparable protocols (bridges, liquid staking, restaked BTC and exchanges
+removed) train the model; the **128** deduplicated priced protocols are the library both
+models draw from. Dedupe keeps one row per Gecko id, then per symbol. A protocol that records
+a token is excluded whatever its market cap; so are bridges, wrapped and staked derivatives,
+exchange lines and older version siblings. An empty token record means the snapshot carries
+none, not that none exists.
 
-A protocol that records a token is excluded whatever its market cap: the snapshot shows a
-token exists, and this radar only ranks protocols it can treat as pre-token. That rule says
-nothing about whether that token trades. Bridges, wrapped and staked derivatives, exchange
-lines and version duplicates are excluded next, each for what the snapshot records.
+Example, Axis: log = 0.6826354699700349, so round(1e7 · exp(0.6826354699700349)) = $19,790,867
+(rank 20, band #11–50
+over 120 resamples). The earlier multiple rule gives $30,011,568 and is kept as a benchmark.
 
-A version family gets one slot, chosen only among members that record no token and pass the
-other screens: a watchlist member wins first, then the highest version, then the largest TVL.
-Its older siblings point at that winner. If a family has no such member, it takes no slot;
-nothing is inferred about the family's token from that.
+## Validation
 
-On the `make.fun` snapshot this leaves 207 ranked protocols: all 40 on the watchlist and 167
-more, against 551 set aside.
+A held group is removed from the full 128-row library first. The old rule then trains on that
+remaining library; the refit trains on the same rows, filtered to comparable categories, and
+both are scored on the same held-out targets. exp(median |ln(predicted/actual)|), lower is better:
 
-An empty token record means the snapshot does not carry a token for that protocol. It is
-not evidence that no token exists or that none will be issued.
+| Held out | Targets | Old | Refit | + age & 7d |
+|---|---|---|---|---|
+| One at a time | 90 | 4.156 | 3.214 | 3.157 |
+| Whole family | 90 | 3.804 | 2.891 | 3.231 |
+| Newer tracked cohort | 26 | 3.680 | 2.676 | 2.591 |
 
-## Validation, and what it does not prove
+Age and 7-day growth help two folds and hurt the family fold, so they stay review signals and
+do not enter the value. The family fold hashes each slug with its version suffix stripped into five buckets and removes
+the whole family; the date fold holds out protocols listed on or after the 70th-percentile date
+and drops the date-less rows from that fold only. The design was explored on this snapshot
+before the folds were run, and the folds reuse the same snapshot: the date cohort orders one
+day of data, it is not a future test. The board point estimate comes from one fit on all 90 comparable protocols; the 120 resampled
+refits (seed 20261114) only describe rank stability, not a probability.
 
-Each of the 128 reference protocols is held out in turn and valued from the rest:
+## Worksheet
 
-| Model | Median error e | Typical error | Within 3x |
-| --- | --- | --- | --- |
-| TVL × 1 (baseline) | 1.7675 | 5.86× | 41 / 128 |
-| Category-only median | 1.7104 | 5.53× | 37 / 128 |
-| Size-only median | 1.4035 | 4.07× | 50 / 128 |
-| **Mix (in use)** | **1.2743** | **3.58×** | **51 / 128** |
-| Mix + momentum & age | 1.3714 | 3.94× | 47 / 128 |
-
-Adding momentum and tracking age made the error worse, so the unadjusted
-mix is kept and those signals stay separate. 3.58× is the median error on held-out protocols
-inside this sample; it is a measure of this validation, not a promise that future values land
-within 3.58×. These values are directional rankings, not point estimates.
+Study time is 115 minutes at $60/h = $115.00; carrying $1,500 for 30 days at 5%/yr = $6.16;
+fees $10.00. Break-even is therefore $131.16, a share of the conditional value shown in basis
+points. The reward is unknown and none is assumed. SKIP means the evidence is too thin,
+HOLD means wait for more evidence (no position is held), REVIEW means read it again after the
+next snapshot. Every step is read-only and $0.
 
 ## Layout
 
 ```
 main.ts              entry point: board.json, data.js, dossier.json
-lib/model.ts         buildRadar(): peers, medians, leave-one-out
-lib/plans.ts         four or five read-only checks per protocol
+lib/model.ts         buildRadar(): exclusions, rows, legacy benchmark, folds
+lib/refit.ts         ridge fit, fold evaluation, fixed-seed resampling
+lib/plans.ts         seven read-only steps and the paper worksheet
 dashboard/           index.html, app.css, app.js (offline page)
 vendor/              make.fun's buildDossier, copied unchanged
-tools/sample.ts      ten-row sample and validation JSON
-tools/capture.py     screenshot capture (development)
+tools/sample.ts      ten-protocol sample
+tools/capture.py     three screenshots (development)
 ```
 
 ## License

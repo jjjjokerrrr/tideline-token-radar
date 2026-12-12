@@ -1,189 +1,288 @@
-// lib/plans.ts - the action library behind every row of the Tideline board.
+// lib/plans.ts - the read-only plan and paper worksheet behind every row.
 //
-// buildFarmSteps(row) returns 4 or 5 English steps for one protocol, each 20 to
-// 600 characters and most 80 to 135, so a detail view shows four or five at
-// once. Each step is a read-only check with a time estimate, a $0 cost and the
-// condition that would stop it; the evidence class is a separate field, not a
-// tag stuck on the end of the sentence.
+// Seven short steps, all read-only and $0: nothing is signed, connected,
+// authorised, deposited or paid. The step minutes come from ONE array, and
+// the scenario's study_minutes is the sum of that array, so a plan and its
+// worksheet can never disagree.
 //
-// Two comparisons back the value and are never mixed (see lib/model.ts):
-//   c  the SAME-CATEGORY median multiple, with its own peer list
-//      (evidence.category_sample); n counts that list, so n = 0 means size-only
-//   s  the SIZE median multiple of the nearest-TVL protocols
-//      (evidence.nearest_sample); it is a size comparison, not a peer set
+// Money is written to the cent ($131.16, never $2K), and basis points keep at
+// least six decimals so a small share is never flattened to 0.
 //
-// TVL here is TOTAL VALUE LOCKED, not revenue, not yield, not a collateral
-// guarantee, and not an amount on any single chain. Product mechanics are
-// written as "if stated", because the snapshot does not establish them. No fee,
-// point, airdrop or yield is asserted. Every step costs $0: nothing is signed.
+// No token issuance is promised. The snapshot carries no activity, reward or
+// fee, so none is assumed: a reward stays unknown and HOLD means waiting for
+// evidence, never holding a position.
 
 import type { Row } from "./model.ts";
 
-export interface FarmStep { step: number; text: string; minutes: number; cost_usd: number; stop: string; evidence: string }
+export interface FarmStep {
+  step: number;
+  text: string;
+  minutes: number;
+  cost_usd: number;
+  stop: string;
+  evidence: "snapshot" | "read-only check" | "conditional";
+  phase: "pre-launch" | "paper" | "post-launch";
+}
+
+export interface Scenario {
+  assumptions: {
+    hourly_rate_usd: number;
+    study_minutes: number;
+    simulated_capital_usd: number;
+    simulated_days: number;
+    annual_cost_pct: number;
+    extra_fee_usd: number;
+  };
+  study_cost_usd: number;
+  simulated_outlay_usd: number;
+  break_even_usd: number;
+  value_at_break_even_bps: number | null;
+  reward_basis: string;
+  decision: "SKIP" | "HOLD" | "REVIEW";
+  decision_reason: string;
+  before: string[];
+  after: string[];
+}
+
+// Public assumptions shared by every row so rows stay comparable.
+export const ASSUMPTIONS = {
+  hourly_rate_usd: 60,
+  simulated_capital_usd: 1500,
+  simulated_days: 30,
+  annual_cost_pct: 5,
+  extra_fee_usd: 10,
+};
+
+// The minutes of the seven steps, in order. 10+15+25+10+20+25+10 = 115.
+export const STEP_MINUTES = [10, 15, 25, 10, 20, 25, 10];
+
+export const STUDY_MINUTES = STEP_MINUTES.reduce((a, b) => a + b, 0);
+
+const cents = (x: number): number => Math.round(x * 100) / 100;
+
+// Exact to the cent: $1,500.00, $131.16, $0.01. No thousands abbreviation.
+export function money(n: number): string {
+  const v = Number.isFinite(n) ? n : 0;
+  const s = Math.abs(v).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return (v < 0 ? "-$" : "$") + s;
+}
 
 export type Family = "dex" | "lending" | "vault" | "allocator" | "curator" | "bridge" | "yield" | "rwa" | "derivatives" | "basis" | "stable" | "general";
 
 export function familyOf(row: Row): Family {
   const cat = row.category ?? "";
-  if (/Liquid Staking|Restaking|Staking Pool|Yield Aggregator/i.test(cat)) return "yield";
+  if (/Basis|Funding|Arbitrage/i.test(cat)) return "basis";
   if (/Risk Curators/i.test(cat)) return "curator";
   if (/Onchain Capital Allocator|Liquidity Manager/i.test(cat)) return "allocator";
+  if (/Liquid Staking|Restaking|Staking Pool|Yield Aggregator/i.test(cat)) return "yield";
   if (/Lending|CDP/i.test(cat)) return "lending";
   if (/Dexs|Launchpad/i.test(cat)) return "dex";
   if (/Bridge|Canonical Bridge|Cross Chain/i.test(cat)) return "bridge";
   if (/Derivatives|Options|Synthetics|Perps/i.test(cat)) return "derivatives";
   if (/RWA|Reserve|Treasury/i.test(cat)) return "rwa";
-  if (/Yield|Vault|Farm|CeDeFi/i.test(cat)) return "yield";
   if (/Stable|USD/i.test(cat)) return "stable";
-  if (/Basis|Funding|Arbitrage/i.test(cat)) return "basis";
+  if (/Yield|Vault|Farm|CeDeFi/i.test(cat)) return "yield";
   return "general";
 }
 
-function fmtUsd(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "$0";
-  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
-  return `$${Math.round(n)}`;
-}
+interface Draft { text: string; stop: string }
 
-interface Draft { text: string; minutes: number; stop: string; evidence: string }
-
-// The category-specific read. Each family asks about the capital structure that
-// decides whether its locked value means the same as its peers', and leaves any
-// product mechanic to "if stated".
-function categoryCheck(fam: Family, row: Row, chain: string, cat: string): Draft {
-  switch (fam) {
-    case "curator":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if the operator address or vault exit cannot be checked at all",
-        text: `List ${row.name} vaults on ${chain}: delegated risk exposure, operator address, and which vault holds most of the ${fmtUsd(row.raw.tvl_usd)} locked; note exit terms if stated.` };
-    case "allocator":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if the capital cannot be traced to any named venue at all",
-        text: `Trace where ${row.name} places the ${fmtUsd(row.raw.tvl_usd)} locked on ${chain}: venues, underlying assets, and the share in each; note any venue you cannot verify.` };
-    case "lending":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if collateral caps or the oracle cannot be read at all",
-        text: `Read ${row.name} markets on ${chain}: collateral caps, borrow caps, the oracle per asset, and which market holds most of the ${fmtUsd(row.raw.tvl_usd)} locked.` };
-    case "dex":
-      return { evidence: "read-only quote, nothing signed", minutes: 20, stop: "Stop if the quote cannot be obtained without signing",
-        text: `Quote a small swap on ${row.name} (${chain}) without signing: record price impact, pool depth and the fee tier the quote used.` };
-    case "bridge":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if the backing assets or admin control cannot be identified at all",
-        text: `Read ${row.name} on ${chain}: which assets are locked or mirrored behind the ${fmtUsd(row.raw.tvl_usd)}, withdrawal delay and admin control, if stated.` };
-    case "rwa":
-      return { evidence: "read-only, issuer documents", minutes: 25, stop: "Stop if neither custody nor the asset description is public",
-        text: `Read ${row.name} issuer documents for its ${fmtUsd(row.raw.tvl_usd)} locked on ${chain}: what the assets are, reporting cadence, and redemption terms if stated.` };
-    case "derivatives":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if margin or liquidation terms are not published anywhere",
-        text: `Read ${row.name} (${chain}) margin, funding and liquidation terms if stated; record what a small read-only quote implies for slippage.` };
-    case "basis":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if the hedge venue or redemption terms are not described",
-        text: `Review ${row.name} (${chain}) only if its docs describe them: spot-perp basis, hedge venue, redemption terms; otherwise record the basis as undisclosed.` };
-    case "stable":
-      return { evidence: "read-only on public pages", minutes: 25, stop: "Stop if collateral design is not documented at all",
-        text: `Read ${row.name} peg design on ${chain}: the assets backing the ${fmtUsd(row.raw.tvl_usd)} locked, the oracle, and any reset condition if stated.` };
-    case "yield":
-      return { evidence: "read-only on public pages", minutes: 20, stop: "Stop if no page describes how the locked value is used",
-        text: `See how the ${fmtUsd(row.raw.tvl_usd)} locked in ${row.name} on ${chain} is used per the project pages: strategy or validator set, and whether any rate is labelled promotional.` };
-    case "vault":
-      return { evidence: "read-only on public pages", minutes: 20, stop: "Stop if redemption terms are not published for any vault",
-        text: `List ${row.name} vaults on ${chain}: strategy label, redemption terms if stated, and which vault dominates the ${fmtUsd(row.raw.tvl_usd)} locked.` };
-    default:
-      return { evidence: "read-only on public pages", minutes: 20, stop: "Stop if no page describes what the figure counts",
-        text: `Read what ${row.name} (${cat}) counts in its ${fmtUsd(row.raw.tvl_usd)} on ${chain}: the components, and whether any balance is the protocol's own holdings.` };
-  }
-}
+// Step 3 and step 6 per class: what to read before any token exists, and what
+// to verify after one. Each names the record to keep, never a claimed mechanic:
+// a balance-day rule is used only if the project's own terms state one.
+const CLASS: Record<Family, { pre: string; paper: string; post: string }> = {
+  curator: {
+    pre: "list each vault, the operator address and the assets accepted, and note which vault holds most of the balance",
+    paper: "if the terms state a balance-day rule, log daily eligible balances x days; otherwise log only the terms you read and stop",
+    post: "compare the published mandate list and any eligibility date with the docs you recorded, and note who can change the fee",
+  },
+  allocator: {
+    pre: "trace the venues, underlying assets and the share in each from the public flow pages",
+    paper: "record per-venue balances and the day each was read; a balance-day sum only if the terms say so",
+    post: "check the venue list and any eligibility snapshot against the recorded venues, and flag silent additions",
+  },
+  lending: {
+    pre: "read supply caps, borrow caps and the oracle for each asset on the market page",
+    paper: "record supplied balance, cap headroom and the day read; a cap holds no reward, so log the cap note, not a yield",
+    post: "re-read caps and oracle; a cap or oracle change without notice is a stop, not a signal",
+  },
+  dex: {
+    pre: "quote a small notional read-only and record price impact, pool depth and the fee tier used",
+    paper: "log the quoted impact and depth on the days read; a volume-based rule is used only if the terms state one",
+    post: "re-quote the same notional and compare the impact with the day one was recorded",
+  },
+  bridge: {
+    pre: "identify which assets are locked or mirrored, the withdrawal delay and the admin control",
+    paper: "log the queue length and withdrawal delay per day read; a bridge holds another token, so record that fact",
+    post: "check the withdrawal queue is open and the admin control has not moved",
+  },
+  rwa: {
+    pre: "read the issuer documents: what backs the balance, the custodian and the reporting cadence",
+    paper: "record the latest attestation date and the redemption window; a balance-day share only if the terms state it",
+    post: "confirm the redemption window and the latest attestation are both current",
+  },
+  derivatives: {
+    pre: "read margin, funding and liquidation terms if published, and the venue rules",
+    paper: "log funding and open interest on the days read; a volume rule only if the terms state one",
+    post: "re-read funding and liquidation terms and compare with the recorded copy",
+  },
+  basis: {
+    pre: "record the spot-perp basis, the hedge venue and redemption terms if stated",
+    paper: "log the basis and the hedge balance daily; a hedged-notional rule only if the terms state one",
+    post: "check the basis is still legible and that redemptions settle on time",
+  },
+  stable: {
+    pre: "read the peg design, collateral and any reset condition from the issuer docs",
+    paper: "record the peg, collateral share and the day read; a supply-based rule only if the terms state one",
+    post: "re-read the collateral and oracle before treating the peg as stable",
+  },
+  yield: {
+    pre: "see how the balance is put to work and whether any published rate is labelled base or promotional",
+    paper: "log the balance and the strategy on the days read; never convert an unpublished reward into a rate",
+    post: "confirm the strategy or validator set is unchanged and any rate is still described as base",
+  },
+  vault: {
+    pre: "list each vault, its strategy and redemption terms if stated",
+    paper: "record each vault balance and its exit terms; a balance-day sum only if the terms state one",
+    post: "verify queued exits still settle within the published time",
+  },
+  general: {
+    pre: "read how the figure is counted and which parts could be counted again after a launch",
+    paper: "record the figure, its definition and the day read; no rule, no accrual",
+    post: "re-read the same definition and compare it with the recorded copy",
+  },
+};
 
 export function buildFarmSteps(row: Row): FarmStep[] {
   const fam = familyOf(row);
   const chain = row.chains[0] ?? "an unrecorded chain";
-  const otherChains = row.chains.slice(1, 3).join(", ");
   const cat = row.category ?? "no recorded category";
-  const ev = row.evidence;
-  // The two comparisons, kept apart: same-category peers only from
-  // category_sample, size neighbours only from nearest_sample and labelled so.
-  // The peer that IS the median: sort by the multiple on the same rows the
-  // display uses and take the middle one (two on an even count, averaged).
-  // Sorted by slug only to break exact ties, so the citation is reproducible.
-  const medians = (sample: { name?: string; slug: string; multiple: number }[]) => {
-    const sorted = sample.slice().sort((a, b) => b.multiple - a.multiple || (a.slug < b.slug ? -1 : 1));
-    const n = sorted.length;
-    if (!n) return [];
-    return n % 2 === 0 ? [sorted[n / 2 - 1], sorted[n / 2]] : [sorted[(n - 1) / 2]];
-  };
-  const fmtPeer = (x: { name?: string; slug: string; multiple: number }) => (x.name || x.slug) + " (" + x.multiple.toFixed(4) + "x)";
-  const catMed = medians(ev.category_sample).map(fmtPeer).join(" and ");
-  const sizeMed = medians(ev.nearest_sample).map(fmtPeer).join(" and ");
-  const pairNote = medians(ev.category_sample).length === 2 ? ", averaged because the count is even" : "";
-  const confidence = ev.confidence;
-
-  const drafts: Draft[] = [
-    { evidence: "read-only on the snapshot and project pages", minutes: 15, stop: "Stop if the TVL has moved much more than 10% from the snapshot date",
-      text: `Check ${row.name} (${cat}, ${chain}) against the snapshot taken ${row.as_of}: the ${fmtUsd(row.raw.tvl_usd)} locked should still describe it${otherChains ? `, and the other chains listed (${otherChains}) should still appear` : ""}.` },
-  ];
-
-  // (2) The same-category comparison, or an honest statement that there is none.
-  if (ev.n > 0) {
-    drafts.push({
-      evidence: "the snapshot's own peer records",
-      minutes: 20,
-      stop: "Stop relying on the category median if the named examples no longer carry a comparable market cap",
-      text: `Recheck c = ${(ev.c as number).toFixed(3)} against ${catMed}${pairNote}: open those pages and confirm the snapshot's mcap/TVL for them still holds.` });
-  } else {
-    drafts.push({
-      evidence: "the snapshot's own size neighbours",
-      minutes: 20,
-      stop: "Stop treating this as a category estimate at all: no peers exist, so only size supports it",
-      text: `There is no ${cat} peer, so the value rests on size: recheck s = ${ev.s.toFixed(3)} against ${sizeMed}${medians(ev.nearest_sample).length === 2 ? ", averaged because the count is even" : ""} and note their mcap/TVL.` });
-  }
-
-  drafts.push(categoryCheck(fam, row, chain, cat));
-
-  // (4) Momentum and tracking age: signals for when to revisit, never value.
-  const ch = row.change.status === "unknown" ? "the seven-day change is not recorded" : `locked value moved ${row.change.raw}% in seven days`;
-  const age = row.age.status === "unknown" ? "its tracking start is not recorded" : `it has been tracked ${Math.round(row.age.days as number)} days`;
-  const revisit = row.change.status === "unknown" || row.age.status === "unknown" ? "Revisit when the next snapshot fills the missing field" : "Revisit on the next snapshot";
-  drafts.push({
-    evidence: "recorded fields, read as signals",
-    minutes: 10,
-    stop: "Stop treating a single week as a trend unless a second dated reading repeats it",
-    text: `Note the risk read: ${ch} and ${age} as of ${row.as_of}. ${revisit}; treat the move as trend only if it repeats.` });
-
-  // (5) The read-only study, and when it is enough for this row.
-  const pages = fam === "rwa" ? "redemption" : fam === "bridge" ? "in/out flow" : fam === "dex" ? "pool depth" : "deposit and exit";
-  const thin = ev.n < 3;
-  drafts.push({
-    evidence: "read-only project pages",
-    minutes: 15,
-    stop: thin ? "Stop short of acting on this row while its evidence is under three same-category peers" : "Stop once the one assumption the estimate needs most is either confirmed or refuted",
-    text: thin
-      ? `Read the ${pages} pages on ${chain} only; with ${ev.n === 0 ? "no" : `only ${ev.n}`} same-category peer${ev.n === 1 ? "" : "s"}, revisit when the next snapshot adds one.`
-      : `Record a dated note from the ${pages} pages on ${chain}; revisit when the next snapshot changes ${cat} peers or the seven-day figure.` });
-
-  return drafts.slice(0, 5).map((d, i) => ({ step: i + 1, text: d.text, minutes: d.minutes, cost_usd: 0, stop: d.stop, evidence: d.evidence }));
+  const n = row.refit.category_peers;
+  const chg = row.raw.change_7d;
+  const age = row.age.status === "known" ? Math.round(row.age.days as number) : null;
+  const cls = CLASS[fam];
+  const sc = buildScenario(row);
+  const a = sc.assumptions;
+  const d: Draft[] = [];
+  // 1 baseline
+  d.push({ stop: "Stop if today's figure differs from the snapshot by more than 10%.",
+    text: "Record " + row.name + " (" + cat + ", " + chain + ") from the " + row.as_of + " snapshot: " + money(row.raw.tvl_usd) + " locked, ranked #" + row.rank + " at " + money(row.refit.implied_value_usd) + "." });
+  // 2 peers or the evidence gap
+  d.push(n < 3
+    ? { stop: "Stop relying on this rank: it is structural, not comparative.",
+        text: "Note the gap: only " + n + " same-category peers back this row, so treat the rank as structural and re-read it next snapshot." }
+    : { stop: "Stop if the named peers no longer report a comparable market cap.",
+        text: "Check the " + n + " same-category peers, starting with " + (row.refit.comparables[0]?.name ?? "the nearest") + ", and confirm each still reports the TVL and cap used." });
+  // 3 class read-before-launch
+  d.push({ stop: "Stop if none of this is documented: an undocumented mechanic is not studied.",
+    text: "On " + chain + ", " + cls.pre + "; record only what the public dashboard and docs actually state." });
+  // 4 signals: missing change and missing tracking start handled separately
+  const growth = chg == null
+    ? "The seven-day change is missing, so no momentum can be read."
+    : Math.abs(chg) >= 10 ? "The figure moved " + chg.toFixed(2) + "% in seven days, a large move." : "The figure moved " + chg.toFixed(2) + "% in seven days, inside drift.";
+  const track = age == null
+    ? "The tracking start is missing, so age is unknown and never assumed young."
+    : age < 90 ? "Tracked only " + age + " days, too young for a steady reading." : "Tracked " + age + " days.";
+  d.push({ stop: chg == null || age == null ? "Stop until the missing field appears in a later snapshot." : "Stop trusting a single week until a second reading repeats it.",
+    text: growth + " " + track + " Date the next read before using either." });
+  // 5 paper worksheet, exact money
+  d.push({ stop: "Stop at paper: nothing is deposited, swapped, authorised or signed.",
+    text: "Paper only: " + money(a.simulated_capital_usd) + " for " + a.simulated_days + " days at " + a.annual_cost_pct + "% annual carry plus " + money(a.extra_fee_usd) + " fees; the study alone is " + a.study_minutes + " min = " + money(sc.study_cost_usd) + "." });
+  // 6 class paper record + post-launch check
+  d.push({ stop: "Stop on unexplained unlocks, silent fee changes, or any request to connect or sign.",
+    text: "Paper record: " + cls.paper + ". If a token is ever issued, " + cls.post + "." });
+  // 7 decision
+  d.push({ stop: "Stop whenever the evidence does not clear the bar; not acting is the default.",
+    text: "Decide " + sc.decision + ": " + sc.decision_reason + ". Log the date, the figures read and this decision." });
+  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: STEP_MINUTES[i], cost_usd: 0, stop: x.stop, evidence: i === 2 || i === 5 ? "conditional" : i === 1 || i === 3 ? "snapshot" : i === 0 ? "snapshot" : "conditional", phase: i === 4 || i === 6 ? "paper" : i === 5 ? "post-launch" : "pre-launch" } as FarmStep));
 }
 
-// The board line for one step: the sentence, its time, its $0 read and its stop.
-// Kept between 20 and 600 characters for board.json.
+// The board line: the action, its minutes, the $0 read and its stop rule.
 export function boardLine(s: FarmStep): string {
-  const stopOf = (st: FarmStep) => String(st.stop || "").replace(/^\s*stop(?:\s*[:\u2014\u2013-])?\s+/i, "").replace(/\.$/, "");
-  const line = `${s.text} Approx. ${s.minutes} min, $0 read-only. Stop: ${stopOf(s)}.`;
+  const stop = String(s.stop || "").replace(/^\s*stop\s*[:\u2014\u2013-]?\s*/i, "").replace(/\.$/, "");
+  const line = `${s.text} Approx. ${s.minutes} min, $0 read-only. Stop: ${stop}.`;
   const clipped = line.length > 600 ? `${line.slice(0, 597).trimEnd()}...` : line;
   return clipped.length < 20 ? `${clipped} Approx. ${s.minutes} min, $0 read-only.` : clipped;
 }
 
-// The self-check main.ts runs before writing: 4 or 5 steps, 20 to 600 chars,
-// a time, a $0 cost and a stop reason each. Empty means the plan is sound.
+// The worksheet. Costs: study (minutes x rate), carry over the simulated days,
+// and a fee allowance. No reward is assumed; break-even is the cost that would
+// have to be recovered, and its share of the conditional value keeps full
+// precision in basis points.
+export function buildScenario(row: Row): Scenario {
+  const a = { ...ASSUMPTIONS, study_minutes: STUDY_MINUTES };
+  const study = (a.study_minutes / 60) * a.hourly_rate_usd;
+  const carry = a.simulated_capital_usd * (a.annual_cost_pct / 100) * (a.simulated_days / 365);
+  const outlay = cents(a.simulated_capital_usd + carry + a.extra_fee_usd);
+  // $131.16 on the shared assumptions (study $115.00 + carry $6.16 + fees
+  // $10.00): the money a complete read of this plan would put at risk, and
+  // nothing is paid because every step is read-only. Against the conditional
+  // value that is the share a future claim would have to cover, kept in full
+  // precision so a small share is never flattened to 0.
+  const costToCarry = cents(study + carry + a.extra_fee_usd);
+  const value = row.refit.implied_value_usd;
+  const breakEven = costToCarry;
+  const bps = value > 0 ? (breakEven / value) * 10000 : null;
+  const weak = row.refit.weak_evidence;
+  const chg = row.raw.change_7d;
+  const age = row.age.status === "known" ? (row.age.days as number) : null;
+  let decision: Scenario["decision"];
+  let reason: string;
+  if (weak) {
+    decision = "SKIP";
+    reason = "fewer than three same-category peers: study time would buy no comparison";
+  } else if (chg == null || age == null) {
+    decision = "REVIEW";
+    reason = (chg == null ? "the seven-day change is missing" : "the tracking start is missing") + ", so the next snapshot must fill it before a decision";
+  } else if (Math.abs(chg) >= 10) {
+    decision = "REVIEW";
+    reason = "the figure moved " + chg.toFixed(2) + "% in seven days; read it again before any paper study";
+  } else if (age < 90) {
+    decision = "HOLD";
+    reason = "tracked " + Math.round(age) + " days; wait for more evidence, and holding means no position is taken";
+  } else {
+    decision = "HOLD";
+    reason = row.refit.category_peers + " peers and a stable tracking record justify a paper study only; waiting for evidence, no position";
+  }
+  const before = [
+    "Study: " + money(cents(study)) + " for " + a.study_minutes + " min at " + money(a.hourly_rate_usd) + "/h, read-only",
+    "Evidence: " + row.refit.category_peers + " peers, rank #" + row.rank + " at " + money(value),
+    "Signals: " + (chg == null ? "7-day change missing" : chg.toFixed(2) + "% over 7 days") + "; " + (age == null ? "tracking start missing" : "tracked " + Math.round(age) + " days"),
+  ];
+  const after = [
+    "Paper: " + money(outlay) + " for " + a.simulated_days + " days (carry " + money(cents(carry)) + ", fees " + money(a.extra_fee_usd) + "), nothing paid",
+    "Cost to carry: " + money(costToCarry) + "; break-even against the conditional value: " + money(breakEven) + (bps == null ? "" : " = " + bps.toFixed(6) + " bps"),
+    "Reward: unknown; the snapshot records no activity, so none is assumed",
+    "Decision: " + decision,
+  ];
+  return {
+    assumptions: a,
+    study_cost_usd: cents(study),
+    simulated_outlay_usd: outlay,
+    break_even_usd: breakEven,
+    value_at_break_even_bps: bps,
+    reward_basis: "unknown: the snapshot records no activity, reward or fee; break-even is the cost to recover, not a return",
+    decision, decision_reason: reason, before, after,
+  };
+}
+
+// Self-check: 6 or 7 steps, 20 to 600 chars, a time from STEP_MINUTES, a $0
+// cost, a stop rule, no on-chain instruction.
 export function checkPlan(steps: FarmStep[]): string[] {
   const problems: string[] = [];
-  if (steps.length < 4 || steps.length > 5) problems.push(`${steps.length} steps (4 to 5 expected)`);
+  if (steps.length < 6 || steps.length > 7) problems.push(`${steps.length} steps (6 to 7 expected)`);
+  const total = steps.reduce((a, s) => a + s.minutes, 0);
+  if (steps.length === 7 && total !== STUDY_MINUTES) problems.push(`step minutes total ${total}, expected ${STUDY_MINUTES}`);
+  const banned = /connect (?:your )?wallet|sign (?:a |the )?(?:transaction|message)|approve (?:a |the )?spend|send (?:usdc|usdt|funds)/i;
   steps.forEach((s, i) => {
     const len = s.text.trim().length;
     if (len < 20 || len > 600) problems.push(`step ${i + 1} is ${len} chars (20 to 600 expected)`);
-    if (!(s.minutes > 0)) problems.push(`step ${i + 1} has no time estimate`);
+    if (s.minutes !== STEP_MINUTES[i]) problems.push(`step ${i + 1} has ${s.minutes} min, expected ${STEP_MINUTES[i]}`);
     if (s.cost_usd !== 0) problems.push(`step ${i + 1} is not a zero-cost read`);
-    if (s.stop.trim().length < 20) problems.push(`step ${i + 1} has no clear stop reason`);
-    const board = boardLine(s);
-    if (board.length < 20 || board.length > 600) problems.push(`step ${i + 1} board line is ${board.length} chars`);
+    if (s.stop.trim().length < 12) problems.push(`step ${i + 1} has no stop rule`);
+    if (banned.test(s.text) || banned.test(s.stop)) problems.push(`step ${i + 1} instructs an on-chain action`);
+    const line = boardLine(s);
+    if (line.length < 20 || line.length > 600) problems.push(`step ${i + 1} board line is ${line.length} chars`);
   });
   return problems;
 }

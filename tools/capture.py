@@ -74,13 +74,12 @@ def main():
     errors = []
     with tempfile.TemporaryDirectory(dir=str(PROJECT), prefix="_capture_") as tmp:
         index = build(snapshot, Path(tmp))
-        # Lending rows on the board: the snapshot's Lending protocols that are ranked.
         snap = json.loads(snapshot.read_text(encoding="utf-8"))
         board = json.loads((index.parent.parent / "board.json").read_text(encoding="utf-8"))
-        lending = {p["slug"] for p in snap["protocols"] if p.get("category") == "Lending"}
-        expected_lending = sum(1 for r in board["rows"] if r["slug"] in lending)
-        if expected_lending == 0:
-            sys.exit("capture: the board has no Lending rows; the filtered view cannot be captured")
+        basis = {p["slug"] for p in snap["protocols"] if p.get("category") == "Basis Trading"}
+        expected_basis = sum(1 for r in board["rows"] if r["slug"] in basis)
+        if expected_basis == 0:
+            sys.exit("capture: the board has no Basis Trading rows; the filtered view cannot be captured")
         url = index.as_uri()
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
@@ -92,49 +91,49 @@ def main():
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
 
-                # 1. the default board
+                # 1. the default board, from the top of the page
                 page.goto(url)
                 settle(page)
-                # Expected counts come from the build itself and the snapshot, never hardcoded.
-                # `board` was read once above, from the preview build.
+                page.evaluate("window.scrollTo(0, 0)")
                 expected_rows = len(board["rows"])
                 total = page.eval_on_selector_all("#body tr", "els => els.length")
                 if total != expected_rows:
                     sys.exit(f"capture: the board shows {total} rows, board.json has {expected_rows}")
                 page.screenshot(path=str(outdir / "1-board.png"))
 
-                # 2. Axis: type in the search box, click the first row, verify the detail
+                # 2. Axis: search, open the first row, and verify what the detail must show
                 page.fill("#q", "Axis")
                 page.wait_for_timeout(200)
                 page.click("#body tr:first-child")
-                page.wait_for_selector("#detail:not([hidden])", timeout=5000)
-                detail = page.inner_text("#detail")
-                for needle in ("30,011,568", "Solomon USDv"):
+                page.wait_for_selector("#row:not([hidden])", timeout=5000)
+                settle(page)
+                detail = page.inner_text("#row")
+                for needle in ("19,790,867", "ZEROBASE", "131.16"):
                     if needle not in detail:
                         sys.exit(f"capture: the detail view lacks {needle!r}")
-                steps = page.eval_on_selector_all("#detail .steps > li", "els => els.length")
-                if steps != 5:
-                    sys.exit(f"capture: the plan shows {steps} steps, expected 5")
+                steps = page.eval_on_selector_all("#row .steps > li", "els => els.length")
+                if steps != 7:
+                    sys.exit(f"capture: the plan shows {steps} steps, expected 7")
                 page.screenshot(path=str(outdir / "2-detail.png"))
 
-                # 3. Lending only, ordered by TVL descending, pointer off the UI
+                # 3. Basis Trading only, the filter evidence bar visible, from the top
                 page.goto(url)
                 settle(page)
-                page.select_option("#f-cat", "Lending")
-                page.wait_for_timeout(200)
+                page.select_option("#f-cat", "Basis Trading")
+                page.wait_for_timeout(250)
+                page.evaluate("window.scrollTo(0, 0)")
                 count = page.eval_on_selector_all("#body tr", "els => els.length")
-                if count != expected_lending:
-                    sys.exit(f"capture: Lending shows {count} rows, the snapshot and board say {expected_lending}")
-                page.click("[data-sort=tvl]")
-                page.click("[data-sort=tvl]")
-                page.wait_for_timeout(150)
-                order = page.eval_on_selector_all("#body tr td:nth-child(4)", "els => els.map(e => e.textContent)")
-                if page.get_attribute("th:nth-child(4)", "aria-sort") != "descending":
-                    sys.exit("capture: the TVL sort did not read as descending")
-                page.mouse.move(1420, 930)
+                if count != expected_basis:
+                    sys.exit(f"capture: Basis Trading shows {count} rows, the board says {expected_basis}")
+                if page.get_attribute("#fbar", "hidden") is not None:
+                    sys.exit("capture: the filter bar is hidden while a filter is active")
+                bar = page.inner_text("#fbar")
+                if "13,793,730" not in bar:
+                    sys.exit(f"capture: the filter bar lacks the median value: {bar!r}")
+                page.mouse.move(1430, 950)
                 page.wait_for_timeout(150)
                 page.screenshot(path=str(outdir / "3-filtered.png"))
-                print("capture: lending rows in view order:", ", ".join(order[:4]), "...")
+                print("capture: basis trading rows:", count, "| filter bar:", bar.replace("\n", " ")[:120])
             finally:
                 browser.close()
 
