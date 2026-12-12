@@ -13,9 +13,13 @@
 //   screenshots/   copied from this repository's screenshots/
 //   dossier.json   buildDossier(output, {text_max_bytes: 65536}), raw bytes
 //
-// The model is the unadjusted mix in lib/model.ts. The board is
-// the whole eligible set sorted by implied value, so every watchlist row is on
-// it. Nothing here reads a clock, so two runs hash identically.
+// The board value is the Huber ridge conditional estimate from lib/refit.ts
+// (log TVL and chain count standardised, one column per category), multiplied
+// by the exploratory G and M factors; dashboard/replay.js recomputes it from the
+// raw snapshot in the browser and checks every value and rank. Each row also
+// carries scenario.trial (a paper trial, unit/check/tx/feeEach/poolPct/
+// eligiblePct) and scenario.guard (a snapshot-only risk note, or an empty string).
+// Nothing here reads a clock, so two runs hash identically.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -121,8 +125,8 @@ const payload = {
       category: e.category ?? (p ? p.category : null),
     };
   }),
-  // The second estimate: coefficients, folds and the resample spread, so the
-  // page can read them without recomputing anything.
+  // Coefficients, folds and the resample spread of the board model, so the page
+  // can read them without recomputing anything.
   refit: radar.refit,
   // The input snapshot itself, verbatim and inert: plain data for replay.js,
   // which recomputes the board from these fields in the browser. No code here.

@@ -1,4 +1,4 @@
-// lib/refit.ts - the refit model, an independent estimate beside the legacy one.
+// lib/refit.ts - the board model: a Huber ridge conditional estimate.
 //
 // Target  y = ln(market cap / 1e7) - ln G - ln M   (G = sqrt(1+clip(7d,-50,50)/100),
 //         M = clip(((180+days)/545)^0.2, 0.8, 1.2); a missing 7d or days gives 1).
@@ -8,7 +8,8 @@
 //          least-squares fit (every row weight 1); the next 19 reweight with
 //          Huber (1 inside |r| <= ln3, ln3/|r| beyond).
 // Value   round(exp(prediction) * 1e7 * G * M); the factors are multiplied back once,
-//         and the rounding happens a single time at the end.
+//         and the rounding happens a single time at the end. G and M are exploratory
+//         adjustments compared on this snapshot, not a forward backtest.
 //
 // Split   every fold starts from the full deduplicated priced library (128 rows).
 //          OLD trains on that fold's own training subset, excluded classes included.

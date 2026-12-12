@@ -38,6 +38,8 @@ export interface Scenario {
   break_even_usd: number;
   value_at_break_even_bps: number | null;
   reward_basis: string;
+  guard: string;
+  trial: { unit: string; check: string; tx: number; feeEach: number; poolPct: number; eligiblePct: number };
   decision: "TRACE" | "RECHECK" | "OBSERVE" | "STUDY";
   decision_reason: string;
   before: string[];
@@ -53,7 +55,7 @@ export const ASSUMPTIONS = {
   extra_fee_usd: 10,
 };
 
-// The minutes of the seven steps, in order. 10+15+25+10+20+25+10 = 115.
+// The minutes of the seven steps, in order; the per-category presets below apply.
 export const STEP_MINUTES = [10, 15, 25, 10, 20, 25, 10];
 
 export const STUDY_MINUTES = STEP_MINUTES.reduce((a, b) => a + b, 0);
@@ -332,7 +334,7 @@ function recheckDate(asOf: string, days: number): string {
 }
 
 export function buildFarmSteps(row: Row): FarmStep[] {
-  const c = CLASS[familyOf(row)];
+  const c = CLASS[familyOf(row)], ck = CHECK[familyOf(row)];
   const chain = row.chains[0] ?? "an unrecorded chain";
   const cat = row.category ?? "unrecorded";
   const n = row.refit.category_peers;
@@ -373,8 +375,8 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     text: "Log the official clause: unit (" + c.metric + "), cut-off, who qualifies.",
   });
   d.push({
-    stop: "Stop if lock or exit terms are absent.",
-    text: c.path + " Record lock and exit terms, or 'unknown'.",
+    stop: "Stop: " + ck.exit + ".",
+    text: c.path + " Log " + ck.rec + " for " + row.name + ".",
   });
   d.push({
     stop: "Stop if a step asks for a signature.",
@@ -405,6 +407,47 @@ export function boardLine(s: FarmStep): string {
 // and a fee allowance. No reward is assumed; break-even is the cost that would
 // have to be recovered, and its share of the conditional value keeps full
 // precision in basis points.
+
+// Read-only paper checks. Each says what to look at, what to write down and what
+// would make the reader stop. Nothing here is an activity, a fee or a reward.
+const CHECK: Record<Family, { obj: string; rec: string; exit: string; tx: number; unit: string }> = {
+basis: { obj: "the hedge leg named in the terms and its funding figure", rec: "basis in % and the funding sign, per read", exit: "the hedge leg or the published basis disappears", tx: 5, unit: "hedged notional" },
+curator: { obj: "each vault's largest single borrower and its reported limit", rec: "largest borrower share of the vault, in %", exit: "one borrower passes the stated limit", tx: 4, unit: "vault balances" },
+allocator: { obj: "the named venues, their caps and what share the record shows", rec: "venue name, balance and cap headroom, per read", exit: "a venue appears that the record does not name", tx: 4, unit: "venue balance" },
+lending: { obj: "collateral factors, liquidation threshold and oracle per asset", rec: "distance to liquidation, in % of the threshold", exit: "the oracle or a factor changes without notice", tx: 4, unit: "supplied balance" },
+dex: { obj: "a bounded quote at a stated notional on each route", rec: "quoted depth and impact in %, at one size", exit: "the quote cannot be bound to one size", tx: 6, unit: "quoted liquidity" },
+vault: { obj: "each vault's assets, fee and withdrawal queue", rec: "assets, fee in % and queue length, per read", exit: "the fee or the queue is no longer published", tx: 4, unit: "vault assets" },
+yield: { obj: "the receipt token and what the staking route credits", rec: "receipt underlyings and the credited unit, per read", exit: "a receipt cannot be matched to one underlying", tx: 5, unit: "staked balance" },
+rwa: { obj: "the reserve documents and the redemption route they name", rec: "reserve figure, unit and the redemption window", exit: "the reserve document is withdrawn", tx: 3, unit: "reserve value" },
+derivatives: { obj: "the margin rule, mark source and settlement window", rec: "initial margin in % and the mark source", exit: "settlement terms are not stated", tx: 5, unit: "open interest" },
+stable: { obj: "reserve attestation, issuer list and redemption terms", rec: "reserve figure and who may redeem", exit: "attestation is stale or unsigned", tx: 3, unit: "reserve value" },
+chain: { obj: "the fee token, its supply page and the validator set", rec: "fee token symbol, supply and validator count", exit: "the fee token is not the native unit", tx: 4, unit: "fee token supply" },
+prediction: { obj: "market rules, resolution source and settlement timing", rec: "resolution source and the settlement date", exit: "the resolution source is unstated", tx: 4, unit: "open interest" },
+anchor_btc: { obj: "the wrapper's backing, attestation and redemption route", rec: "backing figure, attestation date, redemption terms", exit: "backing cannot be matched to one ledger", tx: 4, unit: "wrapped supply" },
+otc: { obj: "the quoted desk terms and who states the price", rec: "the quoted unit and the quote source", exit: "the price is stated by no named party", tx: 3, unit: "quoted notional" },
+payments: { obj: "the settlement asset, fee and who settles", rec: "settlement asset and fee, per read", exit: "the settlement asset is unnamed", tx: 3, unit: "settled volume" },
+insurance: { obj: "covered events, claim process and the reserve backing it", rec: "the covered event list and the reserve figure", exit: "the covered events are not listed", tx: 3, unit: "covered value" },
+governance: { obj: "proposal counts, quorum and the voting unit", rec: "proposals and quorum in the stated unit", exit: "the voting unit is not stated", tx: 4, unit: "votes cast" },
+card: { obj: "the issuer, the settlement asset and the fee schedule", rec: "settlement asset and fee, per read", exit: "the settlement asset is unnamed", tx: 3, unit: "spend volume" },
+privacy: { obj: "the shielded pool size and its exit route", rec: "pool size and exit terms, per read", exit: "the exit route is not documented", tx: 4, unit: "shielded balance" },
+indexes: { obj: "the index constituents and the stated weights", rec: "constituent list and weights, per read", exit: "constituents are not published", tx: 3, unit: "indexed notional" },
+general: { obj: "the operating limit and the unit the record uses", rec: "the limit and the unit, per read", exit: "the unit is not stated", tx: 3, unit: "recorded balance" },
+};
+
+// Snapshot-only risk notes: what the record itself says about the marked family
+// and the asset, before any other reading. Empty when nothing applies.
+function guardOf(row: Row): string {
+  const cat = (row.category ?? "").toLowerCase(), name = (row.name ?? "").toLowerCase();
+  const own = row.refit.has_token_marker === true, fam = row.refit.family_has_marker === true;
+  if (own) return "The snapshot already records a token marker for this row; confirm which asset it belongs to before any other reading.";
+  if (/^chain$|(^|\s)chain$/.test(cat)) return "This row is a chain: it may already have a native fee token outside the record; confirm ownership before any other reading.";
+  if (/stable|usd/.test(cat) || /wrapper/.test(name)) return "This is a stablecoin or wrapper-shaped record: the unit may be a claim on another asset; confirm which asset is being read.";
+  if (/staking pool|restaking/.test(cat)) return "This is a staking or restaking route: a receipt may stand for an asset already marked elsewhere; trace the receipt first.";
+  if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) return "This row is BTC-related and may be a derivative of an asset already recorded; check the backing before any other reading.";
+  if (fam) return "Another version of this family already carries a token marker; this unmarked row may be a duplicate view; recheck ownership first.";
+  return "";
+}
+
 export function buildScenario(row: Row): Scenario {
   const a = { ...ASSUMPTIONS, study_minutes: planMinutes(row).reduce((x, y) => x + y, 0) };
   const n = row.refit.category_peers;
@@ -421,6 +464,9 @@ export function buildScenario(row: Row): Scenario {
   const breakEven = costToCarry;
   const bps = value > 0 ? (breakEven / value) * 10000 : null;
   const weak = row.refit.weak_evidence;
+  const ck = CHECK[familyOf(row)];
+  const tx = ck.tx;
+  const trial = { unit: ck.unit, check: ck.obj, tx, feeEach: a.extra_fee_usd / tx, poolPct: 1, eligiblePct: 25 };
   const chg = row.raw.change_7d;
   const age = row.age.status === "known" ? (row.age.days as number) : null;
   // Four mutually exclusive research tasks. The first rule that matches wins, so
@@ -462,6 +508,7 @@ export function buildScenario(row: Row): Scenario {
     value_at_break_even_bps: bps,
     reward_basis: "unknown: the snapshot records no activity, reward or fee; break-even is the cost to recover, not a return",
     decision, decision_reason: reason, before, after,
+    guard: guardOf(row), trial,
   };
 }
 

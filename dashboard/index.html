@@ -1,63 +1,38 @@
 <!doctype html>
 <html lang=en>
-<head>
-<meta charset=utf-8>
-<meta name=viewport content="width=device-width, initial-scale=1">
-<title>Tideline — Token launch radar</title>
-<link rel=stylesheet href="app.css">
-</head>
+<head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Tideline · Pre-token radar</title><link rel=stylesheet href=app.css></head>
 <body>
-<header class=nav>
-<div class=navin>
-<a class=brand href="#" data-go="board">
-<svg class=wave width="30" height="26" viewBox="0 0 30 26" aria-hidden="true"><path d="M1 17c3.2 0 4.6-9 7.8-9s4.6 12 7.8 12 4.6-10 7.8-10h3.2"/><path d="M1 22c3.2 0 4.6-5 7.8-5s4.6 8 7.8 8 4.6-7 7.8-7h3.2"/><path d="M1 12c3.2 0 4.6-7 7.8-7s4.6 9 7.8 9 4.6-7 7.8-7h3.2"/></svg>
-<b>Tideline</b>
-</a>
-<span class=snap><i></i><b id=src-date>—</b></span>
-<nav class=tabs role=tablist>
-<button class="tab on" data-go="board" role=tab>Board</button>
-<button class=tab data-go="model" role=tab>Model</button>
-<button class=tab data-go="records" role=tab>Token records</button>
-<button class=tab data-go="excluded" role=tab>Other exclusions</button>
-</nav>
-</div>
-</header>
-<main id=app>
-<section id=board class=view>
-<div class=mast>
-<div class=mast-l>
-<h1>Token launch radar</h1>
-<p class=lede>Conditional market cap at launch. Timing and rewards are unknown.</p>
-<div class=verify id=verify role=status></div>
-</div>
-<div class=spot id=spot></div>
+<nav class=nav><div class=navin>
+<span class=brand><svg width=22 height=16 viewBox="0 0 22 16" aria-hidden=true fill=none stroke="#84edcf" stroke-width="1.7"><path d="M1 5c3-3 5 3 8 0s5 3 8 0M1 9c3-3 5 3 8 0s5 3 8 0M1 13c3-3 5 3 8 0s5 3 8 0"/></svg>Tideline</span>
+<span class=snap id=snap></span>
+<div class=tabs><button class=tab data-view=board aria-current=page>Board</button><button class=tab data-view=model>Model tests</button><button class=tab data-view=records>Token records</button><button class=tab data-view=aside>Set aside</button></div>
+</div></nav>
+<main>
+<header class=mast id=mast>
+<div class=mast-l><h1>Pre-token radar</h1><p class=lede>Conditional launch cap · no timing or reward forecast</p><div class=verify id=verify>checking…</div></div>
+<div class=split3 id=split></div>
 <div class=heroside id=heroside></div>
-</div>
-<div class=facts id=facts></div>
-<div class=formula><b>value</b> = 10<sup>7</sup>·exp(base)·G·M &nbsp;<b>base</b> = ridge(TVL, chains, category) &nbsp;<b>G</b> = √(1+clip(7d,±50)/100) &nbsp;<b>M</b> = clip(((180+days)/545)^0.2, 0.8, 1.2)</div>
+</header>
+<section id=board class=view>
 <div class=bar>
-<label class=srch><input id=q type=search placeholder="Search protocol, slug or chain" autocomplete="off" aria-label="Search"></label>
-<select id=f-cat aria-label="Category"></select>
-<select id=f-chain aria-label="Chain"></select>
-<select id=f-list aria-label="List"><option value="">All candidates</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
-<select id=f-dec aria-label="Decision"><option value="">Any decision</option><option value="TRACE">TRACE</option><option value="RECHECK">RECHECK</option><option value="OBSERVE">OBSERVE</option><option value="STUDY">STUDY</option></select>
-<button class=btn id=f-peers aria-pressed="false" title="Same-category trained comparables at least 3">≥3 peers</button>
+<label class=srch><input id=q type=search aria-label=Search placeholder="Name, slug, category, chain"></label>
+<select id=f-cat aria-label=Category></select>
+<select id=f-chain aria-label=Chain></select>
+<select id=f-list aria-label=List><option value="">All lists</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
+<select id=f-dec aria-label=Decision><option value="">Any decision</option><option value=STUDY>STUDY</option><option value=OBSERVE>OBSERVE</option><option value=RECHECK>RECHECK</option><option value=TRACE>TRACE</option></select>
+<button class=btn id=f-peers aria-pressed=false>≥3 peers</button>
+<label class=chk><input type=checkbox id=f-guard> Guard only</label>
+<button class=btn id=export>Export</button>
 <button class=btn id=reset>Reset</button>
 <span class=cnt id=count></span>
 </div>
-<div class=fbar id=fbar hidden></div>
-<div class=split>
-<div class=tablecol><table class=grid id=grid><thead><tr id=head></tr></thead><tbody id=body></tbody></table><div class=empty id=empty hidden></div></div>
-<aside class=panel id=panel></aside>
-</div>
+<div class="fbar" id=fbar hidden></div>
+<div class=split><div style="min-width:0"><div class=tablecol><table class=grid id=grid><thead id=head></thead><tbody id=body></tbody></table><p class=empty id=empty hidden></p></div><div class=card id=stress hidden></div></div><aside class=panel id=panel></aside></div>
 </section>
-<section id=row class=view hidden></section>
-<section id=model class=view hidden></section>
-<section id=records class=view hidden></section>
-<section id=excluded class=view hidden></section>
+<section id=model class="view" hidden></section>
+<section id=records class="view" hidden></section>
+<section id=aside class="view" hidden></section>
 </main>
-<script src="../data.js"></script>
-<script src="replay.js"></script>
-<script src="app.js"></script>
-</body>
-</html>
+<div id=detail hidden></div>
+<script src=../data.js></script><script src=replay.js></script><script src=marker.js></script><script src=app.js></script>
+</body></html>

@@ -1,528 +1,412 @@
-(()=>{
+(function(){
 "use strict";
-var D=window.TIDELINE;
-var R=D.rows.slice(),RID=D.refit||{},SUM=D.summary||{},EX=D.excluded||[];
-const el=(s,r)=>(r||document).querySelector(s);
-const esc=(v)=>String(v==null?"":v).replace(/[&<>"]/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const F0=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0});
-const F2=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:2});
-const usd=(n)=>(n==null||!isFinite(n)?"—":F0.format(n));
-const usd2=(n)=>(n==null||!isFinite(n)?"—":F2.format(n));
-const short=(n)=>{
-if(n==null||!isFinite(n))return"—";
-const[d,suf]=n>=1e9?[1e9,"B"]:n>=1e6?[1e6,"M"]:n>=1e3?[1e3,"K"]:[1,""];
-return"$" +(d===1?Math.round(n):(n/d).toFixed(d===1e9?2:d===1e6?1:0))+ suf;
-};
-const pct=(v)=>{
-if(v==null||!isFinite(v))return"<span>—</span>";
-const up=v>0.0001,dn=v<-0.0001;
-return"<span class=" +'"' +(up?"pos":dn?"neg":"")+' n">' +(up?"+":dn?"−":"")+ Math.abs(v).toFixed(2)+"%</span>";
-};
-const decOf=(r)=>(r.scenario&&r.scenario.decision)||"STUDY";
-const TOP=Math.max(...R.map((r)=>r.implied_value_usd));
-const WATCH=R.filter((r)=>r.on_watchlist).length;
-const PEERED=R.filter((r)=>r.refit.category_peers>=3).length;
-const CATS=new Set(R.map((r)=>r.category||"(none)")).size;
-const RECORDED=EX.filter((e)=>e.kind==="has_token").length,OTHER=EX.length - RECORDED;
-const lib=((D.refit||{}).folds||{}).familyAudit||[];
-el("#src-date").textContent=D.as_of||"—";
-const rep=window.replayRadar||(typeof replayRadar==="function"?replayRadar:null);
-const RP=rep?rep(D):{ok:false,errors:["replay.js is not loaded"]};
-const RS=RP.values||{},RR=RP.ranks||{};
-el("#facts").innerHTML=[
-'<button class="fact on" data-go="board" data-preset=""><b>' + R.length +"</b>pre-token candidates <span>no token recorded</span></button>",
-'<button class=fact data-go="board" data-preset="w"><b>' + SUM.watchlist_on_board +"/" + SUM.watchlist +"</b>watchlist</button>",
-'<button class=fact data-go="board" data-preset="x"><b>+' +(R.length - SUM.watchlist_on_board)+"</b>extended</button>",
-'<button class="fact rec" data-go="records"><b>' + RECORDED +"</b>recorded <span>≠ proven trading</span></button>",
-'<button class="fact other" data-go="excluded"><b>' + OTHER +"</b>other exclusions</button>",
-'<button class=fact data-go="model"><b>' + SUM.protocols +"</b>protocols in the snapshot</button>",
-].join("");
-var f3=[["Leave one out",(RID.folds||{}).loo],["Whole family",(RID.folds||{}).family],["Newer cohort",(RID.folds||{}).cohort]].filter((x)=>x[1]&&x[1].refit);
-el("#heroside").innerHTML='<button class=hsum data-go="model"><div class=k>' +(RID.training_rows||0)+" of " +(SUM.library||0)+" priced · " +((RID.bootstrap||{}).reps||120)+" refits</div>" +
-'<table class=mini><tr><th><th>Legacy<th>No G,M<th>Live</tr>' + f3.map((x)=>{
-const f=x[1];
-return"<tr><td>" + x[0]+'<td class=n>' + f.legacy.folded.toFixed(4)+'×<td class=n>' +(f.ablation?f.ablation.folded.toFixed(4)+"×":"—")+'<td class=n><b>' + f.refit.folded.toFixed(4)+"×</b></tr>";
-}).join("")+'</table><div class=k>held-out error ↓ · Top 10 = hits in 120 refits</div>' +
-(RP.score?'<div class=k>Family fold refit here: ' + RP.score[1].toFixed(4)+"× · within 3× " + RP.score[2]+" of " + RP.score[0]+"</div>":"")+"</button>";
-var state={q:"",cat:"",chain:"",list:"",dec:"",peers:false,key:"rank",dir:1};
-const opt=(v,t)=>'<option value="' + esc(v)+'">' + esc(t)+"</option>";
-const cats=[...new Set(R.map((r)=>r.category||"(none)"))].sort();
-const chains=[...new Set(R.flatMap((r)=>r.chains||[]))].sort();
-el("#f-cat").innerHTML=opt("","All categories")+ cats.map((c)=>opt(c,c)).join("");
-el("#f-chain").innerHTML=opt("","All chains")+ chains.map((c)=>opt(c,c)).join("");
-function match(r){
-if(state.q){
-const q=state.q.toLowerCase();
-if((r.name +" " + r.slug +" " +(r.category||"")+" " +(r.chains||[]).join(" ")).toLowerCase().indexOf(q)<0)return false;
+const D=window.TIDELINE,R=D.rows,SUM=D.summary||{},EX=D.excluded||[],RID=D.refit||{};
+const $=(s,r)=>(r||document).querySelector(s),$$=(s,r)=>[...(r||document).querySelectorAll(s)];
+const esc=v=>String(v==null?"":v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const attr=v=>'"'+esc(v)+'"';
+const CUR=d=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:d,maximumFractionDigits:d});
+const F0=CUR(0),F2=CUR(2);
+const usd=n=>(n==null||!isFinite(n)?"—":F0.format(n));
+const usd2=n=>(n==null||!isFinite(n)?"—":F2.format(n));
+const short=n=>{if(n==null||!isFinite(n))return"—";const d=n>=1e9?[1e9,"B"]:n>=1e6?[1e6,"M"]:n>=1e3?[1e3,"K"]:[1,""];return"$"+(n/ d[0]).toFixed(d[1] ? 1 : 0)+d[1]; };
+const pct=v=>(v==null||!isFinite(v)?"—":(v>0?"+":v<0?"−":"")+Math.abs(v).toFixed(1)+"%");
+const med=v=>{const s=v.slice().sort((a,b)=>a - b),n=s.length;return n?(n%2?s[(n - 1)/ 2] : (s[n / 2 - 1]+s[n / 2]) /2):NaN;};
+const decOf=r=>(r.scenario?.decision)||"STUDY";
+const guardOf=r=>(r.scenario?.guard)||"";
+const TOP=Math.max(...R.map(r=>r.implied_value_usd));
+const MARKED=EX.filter(x=>x.kind==="has_token"),ASIDE=EX.filter(x=>x.kind!=="has_token");
+const N={ranked:R.length,marked:MARKED.length,aside:ASIDE.length};
+N.total=N.ranked+N.marked+N.aside;
+const RP=window.replayRadar?window.replayRadar(D):{ok:false,errors:["replay.js did not load"]};
+const MK=window.markerStudy?window.markerStudy(D.snapshot):{ok:false,errors:["marker.js did not load"]};
+const SIM=new Map();
+if(MK.ok){MK.cv.rows.forEach(x=>SIM.set(x.slug,x.p));}
+$("#snap").textContent="Snapshot "+D.as_of+" · "+N.total+" protocols";
+const PART=[[N.ranked,"ranked","board","#59dec0"],[N.marked,"marked","records","#92beed"],[N.aside,"set aside","aside","#ffac84"]];
+const line='<p class=splitnote><span class=star>★</span> Watchlist · ! Review flags · Rank P10–90 across '+(R[0]?R[0].refit.rank_band.reps:120)+' refits</p>';
+$("#split").innerHTML=PART.map(([n,label,go,color])=>'<button class=stat style="--c:'+color+'" data-go='+attr(go)+"><b>"+n+"</b><span>"+label+"</span></button>").join("")+
+"<div class=share aria-hidden=true>"+PART.map(([n,,,c])=>'<i style="flex:'+n+";background:"+c+'"></i>').join("")+"</div>";
+$(".mast-l").innerHTML+=line;
+const t=RP.tests,fam=t&&t.family.metrics,hits=t?t.forward.periods.reduce((a,p)=>a+p.hit,0)+"/"+t.forward.periods.reduce((a,p)=>a+p.test,0):"—";
+$("#heroside").innerHTML='<button class=iso data-go=model><b>Cap model</b> · '+(t?t.family.rows.length:'—')+' family rows, median error ×'+(fam?fam.full.med.toFixed(2):'—')+' vs ×'+(fam?fam.TVL.med.toFixed(2):'—')+' TVL · '+(t?t.forward.rows.length:'—')+' newer ×'+(t?t.forward.metrics.full.med.toFixed(2)+' vs ×'+t.forward.metrics.TVL.med.toFixed(2):'—')+' · '+hits+' band hits</button>'+
+'<button class=iso data-go=model><b>Record similarity</b> · five folds '+(MK.ok?MK.cv.n+' rows · AUC '+MK.cv.auc.toFixed(3)+' · Brier '+MK.cv.brier.toFixed(3)+' vs base '+MK.cv.baseBrier.toFixed(3):'unavailable')+' · a record score, not a launch chance</button>';
+function verify(){
+const bad=[];
+if(!RP.ok||(RP.errors||[]).length)bad.push(...(RP.errors||["replay failed"]).slice(0,3).map(e=>"replay: "+e));
+const nv=Object.keys(RP.values||{}).length;
+if(nv!==N.ranked)bad.push("replay covers "+nv+" of "+N.ranked);
+if(R.some(r=>(r.farm_steps||[]).length!==7))bad.push("a row without seven steps");
+if(R.some(r=>(r.farm_steps||[]).some(s=>!(s.minutes>0)||s.minutes!==Math.round(s.minutes)||s.cost_usd!==0||!s.text||!s.stop)))bad.push("a plan step with bad minutes, cost or text");
+const all=[...R,...EX];
+if(all.length!==new Set(all.map(x=>x.slug)).size)bad.push("a slug appears twice");
+if(N.total!==SUM.protocols)bad.push("the groups do not add up");
+const wl=R.filter(r=>r.on_watchlist).length;
+if(wl!==SUM.watchlist||wl!==SUM.watchlist_on_board)bad.push("watchlist "+wl+" of "+SUM.watchlist);
+if(!MK.ok)bad.push(...(MK.errors||["marker failed"]).slice(0,2).map(e=>"marker: "+e));
+const box=$("#verify");
+box.className=bad.length?"verify bad":"verify";
+box.innerHTML=bad.length?"<b>Checks failed.</b> "+esc(bad.slice(0,3).join("; "))
+:N.ranked+" of "+N.ranked+" repriced here · "+R.reduce((a,r)=>a+r.farm_steps.length,0).toLocaleString("en-US")+" read-only steps · $0 · "+wl+"/"+SUM.watchlist+" watchlist + "+(N.ranked - wl)+" extended";
+return bad.length;
 }
-if(state.cat&&(r.category||"(none)")!==state.cat)return false;
-if(state.chain&&(r.chains||[]).indexOf(state.chain)<0)return false;
-if(state.list==="w"&&!r.on_watchlist)return false;
-if(state.list==="x"&&r.on_watchlist)return false;
-if(state.dec&&decOf(r)!==state.dec)return false;
-if(state.peers&&!(r.refit.category_peers>=3))return false;
-return true;
-}
-const KP={
-rank:(r)=>r.rank,name:(r)=>r.name.toLowerCase(),tvl:(r)=>r.raw.tvl_usd,
-c7:(r)=>r.raw.change_7d,days:(r)=>(r.age.status==="known"?r.age.days:null),
-val:(r)=>r.implied_value_usd,top10:(r)=>r.refit.rank_band.top10,dec:(r)=>decOf(r),
+const SEL=[["#f-cat","cat"],["#f-chain","chain"],["#f-list","list"],["#f-dec","dec"]];
+const CLEAR={q:"",cat:"",chain:"",list:"",dec:"",peers:false,guard:false,key:"rank",dir:1};
+const state={...CLEAR};
+const opt=(v,label)=>"<option value="+attr(v)+">"+esc(label||v)+"</option>";
+const uniq=a=>[...new Set(a)].sort();
+$("#f-cat").innerHTML=opt("","All categories")+uniq(R.map(r=>r.category||"(none)")).map(c=>opt(c)).join("");
+$("#f-chain").innerHTML=opt("","All chains")+uniq(R.flatMap(r=>r.chains||[])).map(c=>opt(c)).join("");
+const MATCH={
+q:r=>(r.name+" "+r.slug+" "+(r.category||"")+" "+(r.chains||[]).join(" ")).toLowerCase().includes(state.q.toLowerCase()),
+cat:r=>(r.category||"(none)")===state.cat,chain:r=>(r.chains||[]).includes(state.chain),
+list:r=>!state.list||(state.list==="w"?r.on_watchlist:!r.on_watchlist),
+dec:r=>decOf(r)===state.dec,peers:r=>r.refit.category_peers>=3,guard:r=>!!guardOf(r),
 };
-const COLS=[
-{k:"rank",t:"#",c:""},{k:"name",t:"Protocol",c:""},{k:"tvl",t:"TVL",c:"r"},
-{k:"c7",t:"7d",c:"r"},{k:"days",t:"Days",c:"r"},{k:"val",t:"Implied USD",c:"r"},
-{k:"top10",t:"Top 10",c:"r"},{k:"dec",t:"Research",c:""},
-];
-const sorted=(list)=>list.slice().sort((a,b)=>{
-const f=KP[state.key],x=f(a),y=f(b);
-if(x==null&&y==null)return a.rank - b.rank;
-if(x==null)return 1;
-if(y==null)return -1;
-return x<y?-state.dir:x>y?state.dir:a.rank - b.rank;
-});
+const KEYS=Object.keys(MATCH);
+const match=r=>KEYS.every(k=>!state[k]||MATCH[k](r));
+const KP={rank:r=>r.rank,name:r=>r.name.toLowerCase(),tvl:r=>r.raw.tvl_usd,c7:r=>r.raw.change_7d,days:r=>(r.age.status==="known"?r.age.days:null),val:r=>r.implied_value_usd,sim:r=>(SIM.has(r.slug)?SIM.get(r.slug):null),p10:r=>r.refit.rank_band.p10,top10:r=>r.refit.rank_band.top10,dec:decOf};
+const COLS=[["#","rank","n","Rank"],["Protocol","name","p","Protocol"],["TVL","tvl","r","TVL"],["7d","c7","r","7-day change"],["Days","days","r","Tracked days"],["Conditional cap","val","r","Conditional cap"],["Marker","sim","r","Marker similarity"],["Rank band","p10","r","Rank P10 to P90"],["Top 10","top10","r","Top-ten hits in 120 refits"],["Decision","dec","","Decision"]];
+const sorted=l=>l.slice().sort((a,b)=>{const f=KP[state.key],x=f(a),y=f(b);if(x==null&&y==null)return a.rank - b.rank;if(x==null)return 1;if(y==null)return -1;return x<y?-state.dir:x>y?state.dir:a.rank - b.rank;});
+const COLS_W=[4,21.75,8,8.25,6,14,8,10,9,11];
+$("#grid").insertAdjacentHTML("afterbegin","<colgroup>"+COLS_W.map(w=>`<col style="width:${w}%">`).join("")+"</colgroup>");
 function head(){
-el("#head").innerHTML=COLS.map((c)=>{
-const on=state.key===c.k,aria=on?' aria-sort="' +(state.dir>0?"ascending":"descending")+'"':"";
-return"<th" + aria +' class="' + c.c +'"><button data-sort="' + c.k +'">' + c.t +'<span class=ar>' +(on?(state.dir>0?"▲":"▼"):"↕")+"</span></button>";
-}).join("");
+$("#head").innerHTML="<tr>"+COLS.map(([label,k,c,full])=>"<th class="+attr(c)+(state.key===k?' aria-sort="'+(state.dir>0?"ascending":"descending")+'"':"")+"><button data-sort="+attr(k)+" title="+attr(full)+">"+esc(label)+(state.key===k?(state.dir>0?" ▲":" ▼"):"")+"</button></th>").join("")+"</tr>";
 }
-var current=[],selectedSlug=null;
-const median=(a)=>{const b=a.slice().sort((x,y)=>x - y),n=b.length;return n?(n%2?b[(n - 1)/2]:Math.round((b[n/2 - 1]+ b[n/2])/2)):null;};
-function render(){
-current=sorted(R.filter(match));
-if(!current.some((r)=>r.slug===selectedSlug))selectedSlug=current.length?current[0].slug:null;
-el("#body").innerHTML=current.map((r)=>{
-const w=Math.max(3,Math.round((r.implied_value_usd/TOP)*34)),reps=r.refit.rank_band.reps||120;
-return'<tr data-slug="' + esc(r.slug)+'" tabindex="0" class="' +(r.slug===selectedSlug?"sel":"")+'">' +
-'<td class=n>' + r.rank +"" +
-'<td class=pcell><b>' + esc(r.name)+(r.on_watchlist?' <span class=star>★</span>':"")+'</b><span>' + esc(r.category||"no category")+" · " + esc((r.chains||[])[0]||"—")+"</span>" +
-'<td class="r n">' + short(r.raw.tvl_usd)+'<td class="r n">' + pct(r.raw.change_7d)+"" +
-'<td class="r n">' +(r.age.status==="known"?Math.round(r.age.days)+"d":"—")+"" +
-'<td class=r><div class=vcell><span class=bar2><i style="width:' + w +'px"></i></span><b class=n>' + usd(r.implied_value_usd)+"</b></div>" +
-'<td class="r n"><span class=t10><i style="width:' + Math.round(r.refit.rank_band.top10/reps*26)+'px"></i><b>' + r.refit.rank_band.top10 +"</b>/" + reps +"</span>" +
-'<td><span class="tag t-' + decOf(r)+'">' + decOf(r)+"</span></tr>";
-}).join("");
-el("#empty").hidden=current.length>0;
-el("#empty").textContent="No row matches these filters; Reset clears them.";
-el("#count").innerHTML="<b>" + current.length +"</b> of " + R.length +" shown";
-const pb=el("#f-peers");
-if(pb)pb.textContent="≥3 peers (" + PEERED +")";
-const bar=el("#fbar"),filtered=(state.q||state.cat||state.chain||state.list||state.dec||state.peers);
-if(!filtered){bar.hidden=true;bar.innerHTML="";}
-else{
-const med=median(current.map((r)=>r.implied_value_usd)),wl=current.filter((r)=>r.on_watchlist).length;
-const cnt={TRACE:0,RECHECK:0,OBSERVE:0,STUDY:0};
-current.forEach((r)=>{cnt[decOf(r)]++;});
-const mins=current.reduce((a,r)=>a +((r.scenario&&r.scenario.assumptions.study_minutes)||0),0);
-bar.hidden=false;
-bar.innerHTML="<b>" + current.length +"</b> matching &middot; median " +(med==null?"—":usd(med))+" &middot; " + wl +" watchlist &middot; study " +(mins/60).toFixed(1)+" h" +
-'<span class=cmp>TRACE ' + cnt.TRACE +" &middot; RECHECK " + cnt.RECHECK +" &middot; OBSERVE " + cnt.OBSERVE +" &middot; STUDY " + cnt.STUDY +"</span>";
-}
-const sel=current.filter((r)=>r.slug===selectedSlug)[0]||null;
-if(!sel||sel.slug!==dropFor){dropPinned=false;dropFor=sel?sel.slug:"";}
-if(!dropPick||!dropPinned)dropPick=defaultDrop(sel);
-renderPanel();
-renderSpot();
-}
-function reset(){
-state.q="";state.cat="";state.chain="";state.list="";state.dec="";state.peers=false;state.key="rank";state.dir=1;
-dropPinned=false;
-const pb=el("#f-peers");
-if(pb){pb.setAttribute("aria-pressed","false");pb.className="btn";}
-["#q","#f-cat","#f-chain","#f-list","#f-dec"].forEach((id)=>{el(id).value="";});
-head();
-render();
-}
-var view="board",lastSlug=null,backScroll=0;
-var CO=RID.coefficients||{intercept:0,size:0,chains:0,byCategory:{}};
-var ME=RID.means||{size:0,chains:0},SD=RID.sd||{size:1,chains:1};
-function baseOf(cat,tvl,chains){
-const zs=(Math.log(tvl/1e8)- ME.size)/SD.size,zc=(Math.log(1 + chains)- ME.chains)/SD.chains;
-const zcat=CO.byCategory&&CO.byCategory[cat]!=null?CO.byCategory[cat]:0;
-return{base:CO.intercept + CO.size*zs + CO.chains*zc + zcat,parts:{intercept:CO.intercept,size:CO.size*zs,chains:CO.chains*zc,cat:zcat}};
-}
-const Gof=(c)=>(c==null||!isFinite(c)?1:Math.sqrt(1 + Math.max(-50,Math.min(50,c))/100));
-const Mof=(d)=>(d==null||!isFinite(d)||d<0?1:Math.max(0.8,Math.min(1.2,Math.pow((180 + d)/545,0.2))));
-const FITCACHE=new Map();
-function dropFit(slug){
-if(!FITCACHE.has(slug))FITCACHE.set(slug,RP.ok&&rep?rep(D,{dropSlug:slug}):{ok:false});
-return FITCACHE.get(slug);
-}
-function biggestHit(slug){
-const base=RS[slug],out={n:0,rankShifts:0};
-if(base==null||!RP.ok)return null;
-DROPS.forEach((s)=>{
-const a=dropFit(s);
-if(!a.ok||a.values[slug]==null)return;
-out.n++;
-if(a.ranks[slug]!==RR[slug])out.rankShifts++;
-const d=Math.abs(Math.log(a.values[slug]/base));
-if(!out.worst||d>out.worst.d)out.worst={slug:s,value:a.values[slug],rank:a.ranks[slug],d:d};
-});
-if(!out.worst)return null;
-out.pct=(out.worst.value/base - 1)*100;
-out.name=(lib.find((x)=>x.slug===out.worst.slug)||{}).name||out.worst.slug;
-return out;
-}
-const exactState=(r)=>({tvl:r.raw.tvl_usd,change:r.raw.change_7d,days:r.age.status==="known"?r.age.days:null});
-function valueOfState(r,s){
-const b=baseOf(r.category||"*",s.tvl,(r.chains||[]).length);
-const g=Gof(s.change),m=Mof(s.days);
-return{base:b.base,parts:b.parts,g:g,m:m,value:Math.round(1e7*Math.exp(b.base)*g*m)};
-}
-const show=(name)=>{
-["board","row","model","records","excluded"].forEach((p)=>{const n=el("#" + p);if(n)n.hidden=p!==name;});
-view=name;
-document.querySelectorAll(".tab").forEach((t)=>t.classList.toggle("on",t.getAttribute("data-go")===name||(name==="row"&&t.getAttribute("data-go")==="board")));
+function tags(r){const ch=r.chains||[];
+return"<b>"+esc(r.name)+(r.on_watchlist?' <span class=star>★</span>':"")+(guardOf(r)?' <span class=recheck title='+attr(guardOf(r))+'>!</span>':"")+"</b><span>"+esc(r.category||"no category")+" · "+esc(ch[0]||"—")+(ch.length>1?"+"+(ch.length - 1):"")+"</span>";}
+const rowHtml=r=>{
+const b=r.refit.rank_band,w=Math.max(2,Math.round((r.implied_value_usd/TOP)*100)),sim=SIM.get(r.slug);
+return"<tr data-slug="+attr(r.slug)+" tabindex=0"+(r.slug===sel?' aria-selected="true" class="sel"':"")+">"+
+`<td class=n>${r.rank}</td><td class=p title="${attr(r.name+" · "+(r.chains || []).join(", "))}">`+tags(r)+"</td>"+
+"<td class=r>"+short(r.raw.tvl_usd)+"</td><td class='r "+(r.raw.change_7d>0?"pos":r.raw.change_7d<0?"neg":"")+"'>"+pct(r.raw.change_7d)+"</td>"+
+"<td class=r>"+(r.age.status==="known"?Math.round(r.age.days):"—")+"</td>"+
+"<td class=r><span class=bar2><i style='width:"+w+"%'></i></span>"+usd(r.implied_value_usd)+"</td>"+
+"<td class=r>"+(sim==null?"—":(sim*100).toFixed(0)+"%")+"</td>"+
+"<td class=r>"+b.p10+"–"+b.p90+"</td><td class=r>"+b.top10+"/"+b.reps+"</td>"+
+"<td><span class=\"tag t-"+esc(decOf(r))+"\">"+esc(decOf(r))+"</span></td></tr>";
 };
-function go(name){
-if(name==="board"){show("board");window.scrollTo(0,backScroll);return;}
-if(name==="model")renderModel();
-if(name==="records")renderRecords();
-if(name==="excluded")renderOther();
-show(name);
-window.scrollTo(0,0);
-}
-const niceTicks=(lo,hi,n)=>{
-const span=hi - lo;
-if(!(span>0))return[lo];
-const step=Math.pow(10,Math.floor(Math.log10(span/n)));
-let m=step;
-[1,2,5,10].forEach((k)=>{if(step*k<span/n*1.6)m=step*k;});
-const out=[];
-for(let v=Math.ceil(lo/m)*m;v<=hi + 1e-9;v +=m)out.push(v);
-return out;
+var current=[],sel=null;
+function stress(){
+const box=$("#stress"),show=current.length>=1&&current.length<=10;
+box.hidden=!show;
+if(!show){box.innerHTML="";return;}
+box.innerHTML='<h3 style="margin:0 0 4px;font-size:15px">Would a pool cover the work? <b id=pool-v>5</b>% of the conditional cap, an assumption · <b id=pool-n></b></h3><label>Pool <input id=pool type=range min=0 max=20 step=1 value=5 style="width:120px" aria-label="Pool share of the conditional cap, percent"> % of the cap</label><div id=pool-out style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px"></div><p class=dim style="margin:4px 0 0">Paper net = pool × capital / (capital + eligible TVL) − cost. Reward unknown.</p>';
+const sw=$("#pool");
+const draw=()=>{
+const p=+sw.value;
+const rows=current.map(r=>{const a=r.scenario.assumptions,t=r.scenario.trial,cap=a.simulated_capital_usd;return{r,net:r.implied_value_usd*p/100*cap/(cap+r.raw.tvl_usd*t.eligiblePct/100)-r.scenario.break_even_usd};});
+$("#pool-v").textContent=p;
+$("#pool-n").textContent=rows.filter(x=>x.net>=0).length+"/"+rows.length+" cover costs";
+$("#pool-out").innerHTML=rows.map(({r,net})=>`<button class="btn ${net>=0?"pos":"neg"}" data-open=${attr(r.slug)} title=${attr(r.name+" · "+usd2(net))}>#${r.rank} ${net>=0?"+":"−"}${usd2(Math.abs(net))}</button>`).join("");
 };
-const fmtAxis=(v)=>(Math.abs(v)>=1e9?"$" +(v/1e9).toFixed(1)+"B":Math.abs(v)>=1e6?"$" +(v/1e6).toFixed(1)+"M":Math.abs(v)>=1e3?"$" + Math.round(v/1e3)+"K":"$" + Math.round(v));
-function scatter(rows,sel){
-const W=340,H=210,L0=44,R2=10,T=12,B=26,lg=(v)=>Math.log10(Math.max(1,v));
-const xs=rows.map((r)=>lg(r.raw.tvl_usd)),ys=rows.map((r)=>lg(r.implied_value_usd));
-const pad=(v)=>{const lo=Math.min(...v),hi=Math.max(...v),p=Math.max(0.15,(hi - lo)*0.08);return[lo - p,hi + p];};
-const[x0,x1]=pad(xs),[y0,y1]=pad(ys);
-const px=(v)=>L0 +((lg(v)- x0)/(x1 - x0))*(W - L0 - R2),py=(v)=>H - B -((lg(v)- y0)/(y1 - y0))*(H - T - B);
-let s=`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="TVL against implied value, log scales" class=chart>`;
-for(const t of niceTicks(x0,x1,4)){
-const x=L0 +((t - x0)/(x1 - x0))*(W - L0 - R2);
-s +=`<line x1="${x.toFixed(1)}" y1="${T}" x2="${x.toFixed(1)}" y2="${H - B}" stroke="#e7e1d3"/><text x="${x.toFixed(1)}" y="${H - B + 12}" font-size="9" fill="#5c6b70" text-anchor="middle">${fmtAxis(10 ** t)}</text>`;
-}
-for(const t of niceTicks(y0,y1,4)){
-const y=H - B -((t - y0)/(y1 - y0))*(H - T - B);
-if(y<T + 6||y>H - B + 1)continue;
-s +=`<line x1="${L0}" y1="${y.toFixed(1)}" x2="${W - R2}" y2="${y.toFixed(1)}" stroke="#e7e1d3"/><text x="${L0 - 5}" y="${(y + 3).toFixed(1)}" font-size="9" fill="#5c6b70" text-anchor="end">${fmtAxis(10 ** t)}</text>`;
-}
-s +=`<path d="M${L0} ${T}V${H - B}H${W - R2}" fill="none" stroke="#c9c1b0"/>`;
-for(const r of rows){
-const on=sel&&r.slug===sel.slug;
-s +=`<circle cx="${px(r.raw.tvl_usd).toFixed(1)}" cy="${py(r.implied_value_usd).toFixed(1)}" r="${on ? 5.5 : 2.6}" fill="${r.on_watchlist ? "#b8820c" : "#0f7d6e"}" fill-opacity="${on ? 1 : 0.5}" stroke="${on ? "#08222f" : "none"}" stroke-width="1.6" data-point="${esc(r.slug)}"><title>${esc(r.name)}: TVL ${short(r.raw.tvl_usd)}, value ${short(r.implied_value_usd)}</title></circle>`;
-}
-return s + '</svg><div class=legend><span>x TVL · y value · log</span><span><i style="background:#0f7d6e"></i>extended</span><span><i style="background:#b8820c"></i>watchlist ★</span></div>';
-}
-function intervals(rows,sel){
-const list=rows.slice(0,8),W=400,rowH=18,T=22,B=18,L0=116,R2=8;
-const H=T + list.length*rowH + B,top=R.length + 1,pv=(v)=>L0 +(Math.max(0,Math.min(top,v))/top)*(W - L0 - R2);
-let s=`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="Rank intervals for the filtered group" class=chart>`;
-for(const t of niceTicks(0,top,3).filter((v)=>v>=1)){
-const x=pv(t);
-s +=`<line x1="${x.toFixed(1)}" y1="${T - 6}" x2="${x.toFixed(1)}" y2="${H - B}" stroke="#e7e1d3"/><text x="${x.toFixed(1)}" y="${H - B + 12}" font-size="9" fill="#5c6b70" text-anchor="middle">#${Math.round(t)}</text>`;
-}
-s +=`<text x="${L0}" y="11" font-size="9" fill="#5c6b70">rank · 120 refits · lower is better</text>`;
-list.forEach((r,i)=>{
-const y=T + i*rowH + rowH/2,bd=r.refit.rank_band,on=sel&&r.slug===sel.slug,nm=r.name.length>19?r.name.slice(0,18)+ "…":r.name;
-s +=`<text x="0" y="${y + 3}" font-size="10" fill="${on ? "#0b2a3a" : "#3b4a4e"}" font-weight="${on ? 700 : 500}">${esc(nm)}</text><line x1="${L0}" y1="${y}" x2="${W - R2}" y2="${y}" stroke="#f1ecdf"/><line x1="${pv(bd.p10).toFixed(1)}" y1="${y}" x2="${pv(bd.p90).toFixed(1)}" y2="${y}" stroke="${on ? "#0f7d6e" : "#7fb3aa"}" stroke-width="${on ? 4 : 3}" stroke-linecap="round"/><circle cx="${pv(r.rank).toFixed(1)}" cy="${y}" r="2.6" fill="#b8820c" stroke="#fff" stroke-width="1" data-point="${esc(r.slug)}"/>`;
-});
-if(rows.length>list.length)s +=`<text x="0" y="${H - 3}" font-size="9" fill="#5c6b70">first ${list.length} of ${rows.length}</text>`;
-return s + '</svg><div class=legend><span><i style="background:#0f7d6e;width:12px;height:3px"></i>P10–P90</span><span><i style="background:#b8820c"></i>rank</span></div>';
-}
-const DROPS=lib.map((a)=>a.slug);
-const TRAIN_CAT={};
-lib.forEach((a)=>{TRAIN_CAT[a.slug]=a.category;});
-var dropPick="",dropPinned=false,dropFor="";
-function defaultDrop(sel){
-if(!sel)return DROPS[0]||"";
-const own=DROPS.filter((s)=>TRAIN_CAT[s]===sel.category),pool=own.length?own:DROPS,tvl={};
-D.snapshot.protocols.forEach((p)=>{tvl[p.slug]=p.tvl_usd;});
-let best=pool[0],gap=Infinity;
-for(const s of pool){
-if(!tvl[s])continue;
-const d=Math.abs(Math.log(tvl[s]/sel.raw.tvl_usd));
-if(d<gap){gap=d;best=s;}
-}
-return best;
-}
-function sensitivity(sel){
-const alt=dropPick?dropFit(dropPick):{ok:false};
-if(!alt.ok)return '<div class=note>The removal refit reported an error; no comparison shown.</div>';
-const rest=current.filter((r)=>!sel||r.slug!==sel.slug).slice(0,2),list=(sel?[sel]:[]).concat(rest).slice(0,3);
-if(!list.length)return '<div class=note>No rows to compare.</div>';
-const rows=list.map((r)=>`<tr><td class=nm title="${esc(r.name)}">${esc(r.name)}<td class="r n">${usd(r.implied_value_usd)}<td class="r n">${usd(alt.values[r.slug])}<td class="r n">#${r.rank}→#${alt.ranks[r.slug]}</tr>`).join("");
-const rule=dropPinned?"picked by hand":(sel&&TRAIN_CAT[dropPick]===sel.category?esc(sel.category)+ " training row, closest TVL":"closest TVL over all training rows");
-const opts=DROPS.map((s)=>`<option value="${esc(s)}"${s === dropPick ? " selected" : ""}>${esc(s)}</option>`).join("");
-return `<div class=note>Removing <b>${esc(dropPick)}</b> (${rule}); the board is unchanged.</div><table class="tbl stress"><tr><th>Row<th class=r>Now<th class=r>Without<th class=r>Rank</tr>${rows}</table><div class=note>Pick another: <select id="drop-pick">${opts}</select></div>`;
-}
-function renderPanel(){
-const box=el("#panel"),filtered=Object.keys({q:1,cat:1,chain:1,list:1,dec:1,peers:1}).some((k)=>state[k]);
-const sel=current.filter((r)=>r.slug===selectedSlug)[0]||null;
-if(!current.length){
-box.innerHTML='<h3>Evidence</h3><div class=ex>No row matches. <button class=btn id="panelReset">Reset</button></div>';
-if(el("#panelReset"))el("#panelReset").onclick=reset;
-return;
-}
-let h="";
-if(!filtered)h+="<h3>TVL vs implied value</h3>"+scatter(current,sel);
-else{
-const lead=current.reduce((x,y)=>(y.rank<x.rank?y:x),current[0]);
-h+="<h3>Group evidence · "+current.length+" rows</h3>"+intervals(current,sel)+`<div class=cmp2><span>Leader</span><b>${esc(lead.name)} · ${usd(lead.implied_value_usd)}</b></div>`;
-}
-if(sel){
-const f=sel.refit.factors,sc=sel.scenario||{},n=sel.refit.category_peers,rb=sel.refit.rank_band;
-h+=`<div class=pickbox><div class=pk><b>${esc(sel.name)}</b> ${usd(sel.implied_value_usd)} <span class="tag t-${decOf(sel)}">${decOf(sel)}</span> <button class=btn data-open="${esc(sel.slug)}">Open</button></div>`;
-h+=`<div class=pr>P10–P90 #${rb.p10}–#${rb.p90} of ${rb.reps} · ${n} peer${n===1?"":"s"}${n<3?" · thin, TRACE first":""}</div>`;
-h+=`<div class="pf n">${usd(f.base_value)} base × ${f.g.toFixed(4)} G × ${f.m.toFixed(4)} M ≈ ${usd(sel.implied_value_usd)}</div></div>`;
-}
-h+='<h3 style="margin-top:12px">If a comparable vanishes</h3>'+sensitivity(sel);
-box.innerHTML=h;
-const dp=el("#drop-pick");
-if(dp)dp.onchange=(e)=>{dropPick=e.target.value;dropPinned=true;renderPanel();};
-}
-function renderSpot(){
-const box=el("#spot");
-const rows=current.slice().sort((a,b)=>a.rank - b.rank);
-if(!rows.length){box.innerHTML='<div class="spotin empty-spot">No row matches these filters.</div>';box.hidden=false;return;}
-const r=rows.find((x)=>decOf(x)==="STUDY")||rows[0];
-const st=r.farm_steps||[],mins=st.reduce((t,s)=>t + s.minutes,0),sc=r.scenario||{};
-const days=r.age.status==="known"?Math.round(r.age.days)+" d":"unknown";
-box.hidden=false;
-box.innerHTML='<button class=spotin data-open="' + esc(r.slug)+'"><div class=k>Highest ranked · ' + decOf(r)+'</div>' +
-'<div class=sn>' + esc(r.name)+' <span class=rk>#' + r.rank +"</span></div>" +
-'<div class=sd>' + esc(r.category||"no category")+" · " + days +" tracked · " + short(r.implied_value_usd)+"</div>" +
-'<div class=sd>' + r.refit.category_peers +" peers · " + st.length +" steps · " + mins +" min · break-even " + usd2(sc.break_even_usd)+"</div>" +
-'<div class=go>Open 7-step paper plan →</div></button>';
-}
-const O=(id,k)=>'<div class=o><div class=k>'+k+'</div><div class="v n" id="'+id+'">—</div></div>';
-const N=(id,k,v)=>'<label for="'+id+'">'+k+'</label><input id="'+id+'" type=number step="any" value="'+(v==null?'':v)+'" aria-label="'+k+'"><span class=sv id="'+id+'-v"></span>';
-function step(d){
-if(!current.length)return;
-const i=current.findIndex(x=>x.slug===lastSlug),j=Math.min(current.length-1,Math.max(0,(i<0?0:i)+d));
-if(current[j]&&current[j].slug!==lastSlug)openRow(current[j].slug,true);
-}
-function openRow(slug,keep){
-const r=R.find(x=>x.slug===slug);if(!r)return;
-if(!keep)backScroll=window.scrollY||0;
-lastSlug=selectedSlug=slug;
-const{factors:f,rank_band:rb}=r.refit,sc=r.scenario||{},a=sc.assumptions||{},p=r.raw,dec=decOf(r);
-const d7=p.change_7d,days=r.age.status==='known'?r.age.days:null,bd=baseOf(r.category||'*',p.tvl_usd,(r.chains||[]).length),hit=biggestHit(slug);
-const n=r.refit.category_peers,carry=(a.simulated_capital_usd||0)*(a.annual_cost_pct||0)/100*(a.simulated_days||0)/365;
-const stepTxt=(r.farm_steps||[]).map(s=>'<li><div class=tx>'+esc(s.text)+'<span class=ph>'+esc(s.phase)+'</span></div><div class=mt><span>'+s.minutes+' min</span><span>$0 read-only</span><span class=st>'+esc(s.stop)+'</span></div></li>').join('');
-const comp=(r.refit.comparables||[]).map(c=>'<tr><td>'+esc(c.name)+'<td class=r>'+short(c.tvl_usd)+'<td class=r>'+short(c.mcap_usd)+'<td class="r n">'+(c.tvl_usd>0&&c.mcap_usd>0?(()=>{const q=c.mcap_usd/c.tvl_usd;return (q<0.01?q.toPrecision(3):q.toFixed(2))+'×';})():'—')+'</tr>').join('');
-const bIn=[['b-cap','Capital',a.simulated_capital_usd,1500],['b-days','Days',a.simulated_days,30],['b-rate','Carry %/yr',a.annual_cost_pct,5],['b-fee','Fees',a.extra_fee_usd,10],['b-hours','Hourly $',a.hourly_rate_usd,60]]
-.map(x=>'<span class=lb><span>'+x[1]+'</span><input id="'+x[0]+'" type=number min="0" step="any" value="'+(x[2]!=null?x[2]:x[3])+'" aria-label="'+x[1]+'"></span>').join('');
-const hb=hit?'<div class=hitbox><div class=k>Largest single deletion</div><div class="hv n">'+usd(hit.worst.value)+'</div><div class=hd>Removing <b>'+esc(hit.name)+'</b> moves this value '+(hit.pct>=0?'+':'−')+Math.abs(hit.pct).toFixed(2)+'% to rank #'+hit.worst.rank+'; its rank shifts in '+hit.rankShifts+' of '+hit.n+' sweeps.</div><div class="hd dim">Sensitivity of the fit, not confidence; the board is unchanged.</div></div>':'';
-el('#row').innerHTML=
-'<div class=dh><button class=btn id="back">← Board</button><div><h1>'+esc(r.name)+(r.on_watchlist?' <span class=star>★</span>':'')+'</h1>'+
-'<div class=sub>'+esc(r.category||'no category')+' · '+esc((r.chains||[]).join(', '))+' · '+(r.on_watchlist?'watchlist':'extended')+'</div></div>'+
-'<div class=nav2><button class=btn id="prev">↑ Prev</button><button class=btn id="next">Next ↓</button></div></div>'+
-'<div class=big><div><div class=k>Implied value</div><div class=v>'+usd(r.implied_value_usd)+'</div><div class=k>rank #'+r.rank+' · P10–P90 #'+rb.p10+'–#'+rb.p90+' of '+rb.reps+' refits</div></div>'+
-'<div><div class=k>Decision</div><div class="v sm"><span class="tag t-'+dec+'">'+dec+'</span></div><div class=k>'+esc(sc.decision_reason||'')+'</div></div>'+
-'<div><div class=k>TVL · 7d · days</div><div class="v sm">'+short(p.tvl_usd)+' · '+(d7==null?'—':d7.toFixed(2)+'%')+' · '+(days==null?'—':Math.round(days)+'d')+'</div></div></div>'+
-'<div class=two><div><div class=card><h3>How the value is built</h3>'+
-'<div class=fml>value = 10<sup>7</sup> × exp('+f.base_log.toFixed(6)+') × '+f.g.toFixed(6)+' × '+f.m.toFixed(6)+' ≈ <b>'+usd(r.implied_value_usd)+'</b></div>'+
-'<div class=note><b>Log contributions</b> · intercept '+bd.parts.intercept.toFixed(4)+' · size '+bd.parts.size.toFixed(4)+' · chains '+bd.parts.chains.toFixed(4)+' · '+esc(r.category||'no category')+' '+bd.parts.cat.toFixed(4)+'<br>Multiplying factors: <b>G '+f.g.toFixed(4)+'</b> · <b>M '+f.m.toFixed(4)+'</b> · missing input takes 1.</div>'+hb+
-'<h3 class=gaph>What-if sandbox</h3><div class=sim>'+N('w-tvl','TVL',p.tvl_usd)+N('w-7d','7-day %',d7)+N('w-days','Days',days)+'</div>'+
-'<div class=out>'+O('w-val','Scenario')+O('w-rank','Sim. rank')+O('w-diff','vs board')+'</div>'+
-'<div class=note id="w-fac"></div><div class=impact><div><span>Base</span><b id="impact-base">—</b></div><div><span>7d (G)</span><b id="impact-g">—</b></div><div><span>Days (M)</span><b id="impact-m">—</b></div></div><div class=note id="w-warn"></div>'+
-'<button class=btn id="w-reset">Reset to snapshot</button><details class=audit><summary>Audit trail</summary><div id="w-audit"></div></details></div>'+
-'<div class="card gapt"><h3>Comparables</h3><table class=tbl><tr><th>Peer<th class=r>TVL<th class=r>MCap<th class=r>M/T</tr>'+comp+'</table>'+
-'<div class=note>'+(n===0?'No priced peer: the rank is structural.':n+' same-category peer'+(n===1?'':'s')+(r.refit.weak_evidence?'; under three, so TRACE first.':'.'))+'</div></div></div>'+
-'<div><div class=card><h3>Plan · 7 read-only steps</h3><ol class=steps>'+stepTxt+'</ol>'+
-'<div class=note>Study '+usd2(sc.study_cost_usd)+' · carry '+usd2(carry)+' · fees $10 · break-even '+usd2(sc.break_even_usd)+'. Time is an estimate; the paper budget never changes this plan.</div></div>'+
-'<div class="card budget gapt"><h3>Paper budget · assumptions, nothing paid</h3><div class=sim>'+bIn+'</div>'+
-'<div class=out>'+O('b-study','Study')+O('b-carry','Carry')+O('b-feev','Fees')+'</div>'+
-'<div class=out>'+O('b-be','Break-even')+O('b-bps','of value')+'<div class=o><div class=k>Reward</div><div class=v>unknown</div></div></div>'+
-'<div class=err id="b-err"></div><button class=btn id="b-reset">Reset budget</button></div></div>';
-show('row');window.scrollTo(0,0);
-el('#back').onclick=()=>{show('board');window.scrollTo(0,backScroll);};
-el('#prev').onclick=()=>step(-1);
-el('#next').onclick=()=>step(1);
-const at=current.findIndex(x=>x.slug===slug);
-el('#prev').disabled=at<=0;el('#next').disabled=at<0||at>=current.length-1;
-bindSandbox(r);bindBudget(r);
-}
-function bindSandbox(r){
-const t=el('#w-tvl'),c7=el('#w-7d'),dy=el('#w-days');if(!t)return;
-let s=exactState(r),bad={tvl:false,change:false,days:false};
-const num=v=>{const raw=String(v==null?'':v).trim();if(raw==='')return null;const x=Number(raw);return isFinite(x)?x:NaN;};
-function calc(){
-const res=valueOfState(r,s);
-el('#w-val').textContent=usd(res.value);
-const others=R.filter(x=>x.slug!==r.slug),rank=1+others.filter(x=>x.implied_value_usd>res.value).length;
-el('#w-rank').textContent='#'+rank+' of '+R.length;
-const diff=res.value-r.implied_value_usd;
-el('#w-diff').textContent=diff===0?'same':(diff>0?'+':'−')+usd(Math.abs(diff));
-el('#w-tvl-v').textContent=short(s.tvl);
-el('#w-7d-v').textContent=s.change==null?'missing → 1':(s.change>0?'+':s.change<0?'−':'')+Math.abs(s.change).toFixed(4)+'%';
-el('#w-days-v').textContent=s.days==null?'missing → 1':s.days+' d';
-const cl=s.change==null?null:Math.max(-50,Math.min(50,s.change));
-el('#w-fac').textContent='base '+res.base.toFixed(6)+' · G '+res.g.toFixed(6)+' · M '+res.m.toFixed(6);
-const rawBase=1e7*Math.exp(res.base),impBase=Math.round(rawBase),impMid=Math.round(rawBase*res.g);
-const sg=v=>(v>0?'+':v<0?'−':'')+usd(Math.abs(v)),cls=v=>v>0?'pos':v<0?'neg':'';
-el('#impact-base').textContent=usd(impBase);
-el('#impact-g').textContent=sg(impMid-impBase);el('#impact-g').className='iv n '+cls(impMid-impBase);
-el('#impact-m').textContent=sg(res.value-impMid);el('#impact-m').className='iv n '+cls(res.value-impMid);
-const warn=[];
-if(bad.tvl||!(s.tvl>0))warn.push('TVL must be above zero; the last valid TVL is used.');
-if(bad.change)warn.push('7-day % must be a number; G uses the last valid value.');
-if(bad.days||(s.days!=null&&s.days<0))warn.push('Days must be zero or more; the last valid days are used.');
-if(s.change!=null&&Math.abs(s.change)>50){const sq=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+'%';warn.push('7-day '+sq(s.change)+' clipped to '+sq(cl)+' inside G.');}
-if(s.days!=null&&(s.days<0||s.days>100000))warn.push('Days out of range; M is clipped at 0.8–1.2.');
-if(s.tvl!=null&&s.tvl>1e11)warn.push('TVL far beyond the training range; comparison with peers weakens.');
-el('#w-warn').textContent=warn.join(' ');
-const cc=CO.byCategory[r.category];
-const aud=[['Category',r.category||'(none)',''],['Chains',(r.chains||[]).length,(r.chains||[]).join(', ')],
-['TVL',s.tvl,'contribution '+res.parts.size.toFixed(6)],['7-day',s.change==null?'missing':s.change+'%','G '+res.g.toFixed(6)],
-['Days',s.days==null?'missing':s.days+' d','M '+res.m.toFixed(6)],['Intercept coef',CO.intercept.toFixed(9),'contribution '+res.parts.intercept.toFixed(6)],
-['Category coef',cc!=null?cc.toFixed(9):'0 (unknown)',res.parts.cat.toFixed(6)],['Base log',res.base.toFixed(9),'value '+usd(res.value)],
-['Rank band','P10–P90','#'+r.refit.rank_band.p10+'–#'+r.refit.rank_band.p90]];
-el('#w-audit').innerHTML='<table class=tbl><tr><th>Input<th>Raw<th>Contribution</tr>'+aud.map(x=>'<tr><td>'+esc(x[0])+'<td class=n>'+esc(x[1])+'<td class=n>'+esc(x[2])+'</tr>').join('')+'</table>';
-}
-t.oninput=()=>{const v=num(t.value);bad.tvl=!(v>0);if(v!=null&&v>0){s.tvl=v;bad.tvl=false;}calc();};
-c7.oninput=()=>{const v=num(c7.value);bad.change=v!=null&&!isFinite(v);if(isFinite(v)||v==null)s.change=v;calc();};
-dy.oninput=()=>{const v=num(dy.value);bad.days=v!=null&&(v<0||!isFinite(v));if(v==null||(isFinite(v)&&v>=0))s.days=v;calc();};
-el('#w-reset').onclick=()=>{s=exactState(r);bad.tvl=bad.change=bad.days=false;
-t.value=String(r.raw.tvl_usd);c7.value=r.raw.change_7d==null?'':String(r.raw.change_7d);dy.value=r.age.status==='known'?String(r.age.days):'';
-calc();};
-calc();
-}
-function bindBudget(r){
-const KEYS=['b-cap','b-days','b-rate','b-fee','b-hours'];if(!el('#b-cap'))return;
-const as=(r.scenario&&r.scenario.assumptions)||{};
-const dflt={'b-cap':as.simulated_capital_usd||1500,'b-days':as.simulated_days||30,'b-rate':as.annual_cost_pct||5,'b-fee':as.extra_fee_usd||10,'b-hours':as.hourly_rate_usd||60};
-function calc(){
-const v={},bad=[];
-KEYS.forEach(k=>{const n=el('#'+k),raw=n?String(n.value).trim():'';const x=raw===''||!/^-?(\d+\.?\d*|\.\d+)(e-?\d+)?$/i.test(raw)?NaN:Number(raw);if(!isFinite(x)||x<0)bad.push(k);v[k]=x;});
-const err=el('#b-err');
-if(bad.length){err.textContent='Enter zero or a positive number for: '+bad.join(', ')+'.';['#b-study','#b-carry','#b-feev','#b-be','#b-bps'].forEach(id=>{el(id).textContent='—';});return;}
-err.textContent='';
-const w=(r.scenario&&r.scenario.assumptions.study_minutes)||0;
-const study=(w/60)*v['b-hours'],carry=v['b-cap']*(v['b-rate']/100)*(v['b-days']/365),be=study+carry+v['b-fee'],value=r.refit.implied_value_usd;
-el('#b-study').textContent=w+' min · '+usd2(study);
-el('#b-carry').textContent=usd2(carry);
-el('#b-feev').textContent=usd2(v['b-fee']);
-el('#b-be').textContent=usd2(be);
-el('#b-bps').textContent=value>0?(Math.round(be*100)/100/value*10000).toFixed(6)+' bps':'—';
-}
-KEYS.forEach(k=>{const n=el('#'+k);if(n)n.oninput=calc;});
-const rst=el('#b-reset');if(rst)rst.onclick=()=>{KEYS.forEach(k=>{el('#'+k).value=String(dflt[k]);});calc();};
-calc();
-}
-function renderModel(){
-const box=el("#model");
-if(box.dataset.done)return;
-if(!RP.ok||!RP.score){box.innerHTML='<h2>Model</h2><p>The in-browser refit reported errors, so no model metrics are shown here. See the verification line on the board.</p>';box.dataset.done='1';return;}
-const [n,expMed,within]=RP.score,rows=RP.holdouts;
-const by=new Map();lib.forEach(x=>by.set(x.slug,x));
-const rec=rows.map(([slug,bucket,pred,act])=>{const p=by.get(slug)||{};return{slug,bucket,pred,act,name:p.name||slug,base:p.baseline};});
-const err=x=>Math.abs(Math.log(x.pred/x.act));
-const beats=rec.filter(x=>x.base!=null&&err(x)<Math.abs(Math.log(x.base/x.act))).length;
-const topBy=f=>rec.slice().sort((x,y)=>f(y)-f(x)).slice(0,10).map(x=>x.slug);
-const overlap=topBy(x=>x.act).filter(s=>topBy(x=>x.pred).includes(s)).length;
-rec.sort((x,y)=>err(y)-err(x));
-const worst=rec[0];
-const mini=el("#heroside .mini"),tb=mini?mini.outerHTML.split("mini").join("tbl"):"";
-const body=rec.map(x=>`<tr${err(x)>Math.log(3)?' class=hot':''}><td>${esc(x.name)}<td class=r>b${x.bucket}<td class=r>${usd(x.act)}<td class=r>${usd(x.pred)}<td class=r>${x.base==null?'—':usd(x.base)}<td class=r>${Math.exp(err(x)).toFixed(2)}×`).join("");
-const sum=`<div class=sumbox><div><span>exp(median |ln|)</span><b>${expMed.toFixed(4)}×</b></div><div><span>within 3×</span><b>${within} of ${n}</b></div><div><span>beats legacy</span><b>${beats} of ${n}</b></div><div><span>Top-10 overlap</span><b>${overlap} of 10</b></div></div>`;
-const why=`<p>base = ridge on ln(mcap/1e7) − ln G − ln M: standardised ln(TVL/1e8), ln(1+chains) and one column per category. 20 Huber passes, first unweighted; a missing 7d or tracking start takes 1 and is flagged. days is listed-tracking age (known or unknown), not proof a token was absent. 128 deduplicated priced rows give 90 training rows; 120 resampled refits give the P10–P90 bands, stability rather than a launch probability.</p><p>The three folds hold one target, a whole protocol family, and newer listings. Leave-one-out and the cohort improve; whole family is close to the no-factor fit, which is slightly better there. Settings were compared on this snapshot, so the choice is exploratory, not a forecast.</p><p>Largest miss: ${esc(worst.name)}, actual ${usd(worst.act)} against ${usd(worst.pred)}.</p>`;
-box.innerHTML="<h2>Model</h2>"+tb+"<div class=inner><h3>How the value is built</h3>"+el(".formula").outerHTML+why+sum+"</div>"+'<div class=scroll><table class="tbl audit-tbl"><tr><th>Protocol<th>Fold<th class=r>Actual<th class=r>Replayed<th class=r>Legacy<th class=r>Error</tr>'+body+"</table></div>";
-box.dataset.done="1";
-}
-function exTable(kindFilter,qid,lid,cid){
-var rows=EX.filter(kindFilter);
-var q=el(qid),list=el(lid),cnt=el(cid);
-function draw(){
-var v=(q.value||"").toLowerCase();
-var hits=rows.filter((e)=>{return!v||(e.slug +" " + e.name +" " +(e.category||"")+" " +(e.symbol||"")+" " +(e.gecko_id||"")+" " +(e.reason||"")).toLowerCase().indexOf(v)>=0;});
-cnt.innerHTML="<b>" + hits.length +"</b> of " + rows.length;
-list.innerHTML='<div class=scroll><table class=tbl><tr><th>Protocol<th class=r>TVL<th class=r>MCap<th>Symbol<th>Why excluded</tr>' + hits.map((e)=>{
-return'<tr><td><b>' + esc(e.name)+'</b><br><span class=note>' + esc(e.slug)+' · ' + esc(e.category||'-')+(e.gecko_id?' · ' + esc(e.gecko_id):'')+'</span><td class=r>' + short(e.tvl_usd)+'<td class=r>' +(e.mcap_usd==null||!(e.mcap_usd>0)?'—':short(e.mcap_usd))+'<td>' + esc(e.symbol||'—')+'<td>' + esc(e.reason||'')+'</tr>';
-}).join("")+"</table></div>";
-}
-q.oninput=draw;
+sw.oninput=draw;
 draw();
 }
-const exView=(id,title,lede,keep,q,list,cnt)=>{
-el("#" + id).innerHTML='<h2>' + title +'</h2><p class=lede>' + lede +'</p><div class=bar><label class=srch><input id="' + q.slice(1)+'" type=search placeholder="Search" aria-label="Search ' + title +'"></label><span class=cnt id="' + cnt.slice(1)+'"></span></div><div id="' + list.slice(1)+'"></div>';
-exTable(keep,q,list,cnt);
+function render(){
+const focus=document.activeElement&&document.activeElement.closest("[data-slug]");
+current=sorted(R.filter(match));
+if(!current.some(r=>r.slug===sel))sel=current.length?current[0].slug:null;
+$("#body").innerHTML=current.map(rowHtml).join("");
+$("#empty").hidden=current.length>0;
+$("#empty").textContent="No row matches. Reset clears the filters.";
+stress();
+$("#count").innerHTML="<b>"+current.length+"</b> of "+N.ranked+" shown";
+const on=KEYS.some(k=>state[k]),bar=$("#fbar");
+if(!on){bar.hidden=true;bar.innerHTML="";}
+else{
+const wl=current.filter(r=>r.on_watchlist).length,g=current.filter(r=>guardOf(r)).length,m=med(current.map(r=>r.implied_value_usd)),cnt={};
+current.forEach(r=>{cnt[decOf(r)]=(cnt[decOf(r)]||0)+1;});
+bar.hidden=false;
+bar.innerHTML="<b>"+current.length+"</b> matching · median "+usd(m)+" · "+wl+" watchlist · "+g+" guarded<span class=cmp>"+Object.keys(cnt).sort().map(k=>k+" "+cnt[k]).join(" · ")+"</span>";
+}
+panel();
+if(focus&&current.some(r=>r.slug===focus.dataset.slug)){const el2=$('[data-slug="'+focus.dataset.slug+'"]');if(el2)el2.focus();}
+}
+function reset(){
+Object.assign(state,CLEAR);
+$("#q").value="";SEL.forEach(([s])=>{$(s).value="";});
+$("#f-peers").setAttribute("aria-pressed","false");$("#f-guard").checked=false;
+dropPick="";dropPinned=false;sel=null;
+head();render();$("#q").focus();
+}
+const svg=(w,h,body,label)=>`<svg viewBox="0 0 ${w} ${h}" class=chart role=img aria-label=${attr(label)}>${body}</svg>`;
+const tick=v=>(v>=1e9?(v/ 1e9).toPrecision(3)+"B" : v >= 1e6 ? (v /1e6).toPrecision(3)+"M":(v/ 1e3).toPrecision(3)+"K");
+function scatter(rows){
+const W=380,H=210,L0=42,Rr=26,T=10,B=24,lg=v=>Math.log10(Math.max(1,v));
+const pts=rows.filter(r=>SIM.has(r.slug));
+if(!pts.length)return'<p class="dim">No row here carries a similarity score.</p>';
+const ys=pts.map(r=>lg(r.implied_value_usd)),y0=Math.min(...ys)- 0.1,y1=Math.max(...ys)+0.1;
+const px=v=>L0+v*(W - L0 - Rr),py=v=>H - B -((v - y0)/(y1 - y0))*(H - T - B);
+let s="";
+for(let i=0;i<=4;i++){
+const v=i/ 4, x = px(v).toFixed(1);
+s+=`<line x1="${x}" y1="${T}" x2="${x}" y2="${H - B}" stroke="#e7e1d3"/><text x="${x}" y="${H - B+12}" font-size=10 text-anchor=middle fill="#5c6b70">${(v * 100).toFixed(0)}%</text>`;
+}
+for(let v=Math.ceil(2*y0)/2;v<=y1;v+=0.5){
+const y=py(v).toFixed(1);
+s+=`<line x1="${L0}" y1="${y}" x2="${W - Rr}" y2="${y}" stroke="#e7e1d3"/><text x="${L0 - 4}" y="${+y+3}" font-size=10 text-anchor=end fill="#5c6b70">$${tick(10 ** v)}</text>`;
+}
+for(const r of pts){
+const on=r.slug===sel,p=SIM.get(r.slug),cx=px(p).toFixed(1),cy=py(lg(r.implied_value_usd)).toFixed(1);
+s+=`<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 2.6}" fill="${r.on_watchlist ? "#b8820c" : "#0f7d6e"}" fill-opacity="${on ? 1 : 0.55}" stroke="${on ? "#08222f" : "none"}" stroke-width="1.4" data-point=${attr(r.slug)}><title>${esc(r.name)}: similarity ${(p * 100).toFixed(0)}%, cap ${usd(r.implied_value_usd)}</title></circle>`;
+}
+return svg(W,H,s,"Similarity against conditional cap")+'<p class=legend><i></i>extended <i class=g></i>watchlist · x similarity, y log cap</p>';
+}
+function bands(rows){
+const list=rows.slice(0,8),W=380,rowH=20,T=8,B=18,L0=118,Rr=26;
+const H=T+list.length*rowH+B,top=N.ranked+1,px=v=>L0+(Math.max(0,Math.min(top,v))/ top) * (W - L0 - Rr);
+let s="";
+for(let i=1;i<=3;i++){
+const v=Math.round((top*i)/4),x=px(v).toFixed(1);
+s+=`<line x1="${x}" y1="${T}" x2="${x}" y2="${H - B}" stroke="#e7e1d3"/><text x="${x}" y="${H - B+12}" font-size=10 text-anchor=middle fill="#5c6b70">#${v}</text>`;
+}
+list.forEach((r,i)=>{
+const y=T+i*rowH+rowH/2,b=r.refit.rank_band,on=r.slug===sel;
+s+=`<text x=0 y="${y+3}" font-size=10 fill="${on ? "#0b2a3a" : "#3b4a4e"}">${esc(r.name.slice(0, 18))}</text><line x1="${px(b.p10).toFixed(1)}" y1="${y}" x2="${px(b.p90).toFixed(1)}" y2="${y}" stroke="#7fb3aa" stroke-width=3 stroke-linecap="round"/><circle cx="${px(r.rank).toFixed(1)}" cy="${y}" r="2.6" fill="#b8820c" data-point=${attr(r.slug)}><title>${esc(r.name)}: #${b.p10}–#${b.p90} of ${b.reps} refits</title></circle>`;
+});
+return svg(W,H,s,"Rank bands over resampled refits")+"<p class=legend>P10–P90 over "+(rows[0]?rows[0].refit.rank_band.reps:120)+" refits · the dot is the board rank</p>";
+}
+var FITC=new Map(),dropPick="",dropPinned=false;
+const TRAIN=(RID.folds&&RID.folds.familyAudit)||[],DROPS=TRAIN.map(a=>a.slug),TCAT=new Map(TRAIN.map(a=>[a.slug,a.category]));
+function dropFit(slug){
+if(!FITC.has(slug))FITC.set(slug,RP.ok&&window.replayRadar?window.replayRadar(D,{dropSlug:slug}):{ok:false});
+return FITC.get(slug);
+}
+function defaultDrop(r){
+const own=DROPS.filter(s=>TCAT.get(s)===r.category),pool=own.length?own:DROPS;
+let best=pool[0],gap=Infinity;
+for(const s of pool){const p=D.snapshot.protocols.find(q=>q.slug===s);if(!p||!(p.tvl_usd>0))continue;const d=Math.abs(Math.log(p.tvl_usd/r.raw.tvl_usd));if(d<gap){gap=d;best=s;}}
+return best||"";
+}
+function panel(){
+const r=current.find(x=>x.slug===sel)||null,filtered=KEYS.some(k=>state[k]);
+let h="<h3>"+(filtered?"Rank bands · "+current.length+" rows":"Similarity vs conditional cap")+"</h3>"+(current.length?(filtered?bands(current):scatter(current)):'<p class="dim">Nothing to plot.</p>');
+if(r){
+const sc=r.scenario||{},p=SIM.get(r.slug),b=r.refit.rank_band;
+dropPick=dropPinned?dropPick:defaultDrop(r);
+h+='<div class=pick><div class=pk><b>'+esc(r.name)+'</b><span class="tag t-'+esc(decOf(r))+'">'+esc(decOf(r))+'</span><button class=btn data-open="'+esc(r.slug)+'">Open</button></div>'+
+"<p>"+usd2(r.implied_value_usd)+" · rank #"+r.rank+" · bands #"+b.p10+"–#"+b.p90+" of "+b.reps+" refits"+(p==null?"":" · similarity "+(p*100).toFixed(0)+"%")+"</p>"+
+'<p class="dim">'+esc(sc.decision_reason||"")+"</p>"+(guardOf(r)?'<p class=warn>'+esc(guardOf(r))+"</p>":"")+
+'<p class="dim">Break-even '+usd2(sc.break_even_usd)+" over "+((sc.assumptions||{}).simulated_days||30)+" paper days; nothing is paid.</p>";
+const alt=dropPick?dropFit(dropPick):{ok:false};
+h+="<h4>Remove one training row</h4>";
+if(alt.ok){
+const rows=[r].concat(current.filter(x=>x.slug!==r.slug).slice(0,2));
+h+='<p class="dim">Without <b>'+esc(dropPick)+"</b> ("+(dropPinned?"picked by hand":r.refit.category_peers>0?"closest TVL peer in "+esc(r.category||"any category"):"no same-category row, so the closest TVL overall")+"):</p><table class=tbl><tr><th>Row<th class=r>Now<th class=r>Without<th class=r>Rank</tr>"+
+rows.map(x=>"<tr><td>"+esc(x.name)+"<td class=r>"+usd(x.implied_value_usd)+"<td class=r>"+usd(alt.values[x.slug])+"<td class=r>#"+x.rank+"→#"+(alt.ranks[x.slug]||"—")+"</tr>").join("")+"</table>"+
+'<label class=pick2>Another: <select id=drop-pick>'+DROPS.map(s=>"<option"+(s===dropPick?" selected":"")+">"+esc(s)+"</option>").join("")+"</select></label>";
+}else h+='<p class=warn>The removal refit did not load.</p>';
+h+="</div>";
+}
+$("#panel").innerHTML=h;
+const dp=$("#drop-pick");
+if(dp)dp.onchange=e=>{dropPick=e.target.value;dropPinned=true;panel();};
+}
+const CELL=(heads,vals)=>heads.map((h,j)=>(h[0]==='>'?'<td class=r>':'<td>')+vals[j]).join('');
+const table=(heads,rows,cls)=>'<div class=scroll><table class="tbl '+(cls||'')+'"><thead><tr>'+heads.map(h=>h[0]==='>'?'<th class=r>'+esc(h.slice(1)):'<th>'+esc(h)).join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+CELL(heads,r)).join('')+'</tr></tbody></table></div>';
+const MKEY=[["full","Full"],["noG","No 7d"],["noM","No age"],["noGM","Neither"],["TVL","TVL only"]];
+const pctf=v=>(v==null||!isFinite(v)?'—':(v*100).toFixed(1)+'%');
+const MHEADS=['Model','>Median ×','>Mean |ln|','>Within 3×'];
+const mrows=b=>MKEY.map(([k,n])=>[esc(n),b.metrics[k].med.toFixed(2)+'×',b.metrics[k].mean.toFixed(3),b.metrics[k].within+'/'+b.metrics[k].vn]);
+const CHEADS=['Protocol','>Actual','>Full','>TVL only','>Fold','>Train'];
+const crows=b=>b.rows.map(x=>[esc(x.slug),usd(x.actual),usd(x.full),usd(x.TVL),x.fold==null?'—':x.fold,x.train]);
+const SIMC=x=>[esc(x.slug),esc(x.group||'—'),x.fold==null?'—':x.fold,x.y,pctf(x.p),pctf(x.base)];
+const SHEADS=['slug','Group','>Fold','>Label','>Predicted','>Base'];
+const srows=rows=>rows.map(SIMC);
+const fold=(title,tb)=>'<details><summary>'+esc(title)+'</summary>'+tb+'</details>';
+function renderModelPage(){
+const t=RP.tests;
+if(!t)return'<h2>Model tests</h2><p class=warn>The replay reported errors, so the model tests cannot run.</p>';
+const sim=MK.ok?'<section class=card><h3>Record similarity</h3><p>How much a record looks like marked records (a Gecko id or symbol; a bare cap does not count). Folds keep each family and shared symbol together, all in one snapshot.</p>'+
+table(['Check','>Rows','>Positive','>AUC','>Brier','>Baseline'],[[MK.cv,'Five folds'],[MK.time,'Dated from '+esc(MK.time.cut||'—')+', train '+(MK.time.trainN||0)]].map(([x,n])=>[n,x.n,x.pos,x.auc.toFixed(3),x.brier.toFixed(3),x.baseBrier.toFixed(3)]))+
+'<h4>Calibration</h4>'+table(['>Bin','>Rows','>Predicted','>Actual'],MK.cv.bins.map(b=>[(b.bin*20)+'–'+(b.bin*20+20)+'%',b.n,pctf(b.meanP),pctf(b.rate)]))+'</section>'
+:'<section class=card><h3>Record similarity</h3><p class=warn>Errors: '+esc((MK.errors||[]).slice(0,2).join('; '))+'</p></section>';
+return'<h2>Model tests</h2><div class=two><div>'+
+'<section class=card><h3>Cap model</h3><p>A Huber ridge on log TVL, chains and category, times a 7-day factor G and an age factor M. G and M are exploratory, not fitted, and this is not a backtest.</p>'+
+'<p><b>Family fold.</b> '+t.family.rows.length+' rows hold out in five buckets; no family sits on both sides.</p>'+table(MHEADS,mrows(t.family))+
+'<p class=dim>Full has the lowest mean log error; its median need not win, since dropping a factor can help there and hurt the tail. TVL only is the naive baseline: row TVL times the training median cap per TVL.</p>'+
+'<p><b>Dated blocks.</b> '+t.forward.rows.length+' rows cut on their own listing dates; each block trains only on strictly earlier rows and never on its own families, a same-snapshot grouping, not a forecast.</p>'+table(MHEADS,mrows(t.forward))+
+'<p>Band hits '+t.forward.periods.map(p=>p.hit+'/'+p.test).join(' · ')+' per block, each fitted on its own training rows. Family band ×'+t.factor.toFixed(2)+': 80th percentile of |log error|, a spread, not a confidence interval.</p>'+
+'</section></div>'+sim+'</div>'+
+'<h3>Row-by-row results</h3>'+fold('Family fold · '+t.family.rows.length,table(CHEADS,crows(t.family),'tiny'))+
+fold('Dated blocks · '+t.forward.rows.length,table(CHEADS,crows(t.forward),'tiny'))+
+(MK.ok?fold('Five folds · '+MK.cv.rows.length,table(SHEADS,srows(MK.cv.rows),'tiny'))+fold('Dated split · '+MK.time.n,table(SHEADS,srows(MK.time.rows||[]),'tiny')):'');
+}
+const REC_CELL=x=>[esc(x.name),esc(x.slug),esc(x.category||'—'),short(x.tvl_usd),esc(x.symbol||'—'),esc(x.gecko_id||'—'),x.mcap_usd>0?usd(x.mcap_usd):'—',esc(x.kind||'—'),esc(x.reason||'—')];
+function renderRecords(id,title,rows,lede){
+const box=$('#'+id),kinds=rows.reduce((m,x)=>{const k=x.kind||'other';m[k]=(m[k]||0)+1;return m;},{}),withCap=rows.filter(x=>x.mcap_usd>0).length;
+box.innerHTML='<h2>'+esc(title)+'</h2><p class=lede>'+lede+'</p><p class=dim>'+Object.keys(kinds).sort().map(k=>kinds[k]+' '+esc(k)).join(' · ')+' · '+withCap+' with a reported cap</p>'+
+'<div class=bar><label class=srch><input id="'+id+'-q" type=search placeholder="Name, slug, kind, symbol, reason" aria-label="Search these rows"></label><span class=cnt id="'+id+'-n"></span></div><div class=tablecol><table class="grid wide"><thead><tr><th>Name<th>slug<th>Category<th class=r>TVL<th>Symbol<th>Gecko id<th class=r>Cap<th>Kind<th>Reason</thead><tbody id="'+id+'-body"></tbody></table></div><p class=empty hidden id="'+id+'-empty">No row matches that search.</p>';
+const body=$('#'+id+'-body'),inp=$('#'+id+'-q'),cnt=$('#'+id+'-n'),empty=$('#'+id+'-empty');
+const draw=()=>{
+const q=inp.value.trim().toLowerCase();
+const list=q?rows.filter(x=>[x.kind,x.name,x.slug,x.category,x.symbol,x.gecko_id,x.reason].join(' ').toLowerCase().includes(q)):rows;
+body.innerHTML=list.map(x=>'<tr><td>'+REC_CELL(x).join('<td>')).join('');
+cnt.innerHTML='<b>'+list.length+'</b> of '+rows.length;
+empty.hidden=list.length>0;
 };
-const renderRecords=()=>exView("records","Token records","These record a gecko id or symbol, so they are not launch candidates; the snapshot does not show whether the token trades.",(e)=>e.kind==="has_token","#rq","#rlist","#rc");
-const renderOther=()=>exView("excluded","Other exclusions","Bridges, wrapped and staked lines, exchanges and older version siblings, excluded by snapshot record.",(e)=>e.kind!=="has_token","#oq","#olist","#oc");
-function audit(){
-const bad=[];
-let steps=0;
-if(!RP.ok)bad.push(...(RP.errors||[]).slice(0,6));
-if(!RS||!Object.keys(RS).length)bad.push("replay: no values");
-R.forEach((r,i)=>{
-if(RS[r.slug]!==r.implied_value_usd)bad.push("refit value " + r.slug);
-if(RP.ranks&&RP.ranks[r.slug]!==r.rank)bad.push("refit rank " + r.slug);
-if(valueOfState(r,exactState(r)).value!==r.implied_value_usd)bad.push("value " + r.slug);
-if(r.rank!==i + 1)bad.push("rank " + r.slug);
-if(i&&R[i - 1].implied_value_usd<r.implied_value_usd)bad.push("order " + r.slug);
-const fs=r.farm_steps||[],sc=r.scenario||{},a=sc.assumptions||{};
-steps +=fs.length;
-if(fs.length!==7||fs.some((x)=>x.cost_usd!==0))bad.push("steps " + r.slug);
-const mins=fs.reduce((t,x)=>t + x.minutes,0);
-if(mins!==a.study_minutes)bad.push("minutes " + r.slug);
-const be=Math.round((mins*a.hourly_rate_usd/60 + a.simulated_capital_usd*a.annual_cost_pct/100*a.simulated_days/365 + a.extra_fee_usd)*100)/100;
-if(!isFinite(be)||Math.abs(be - sc.break_even_usd)>0.005)bad.push("cost " + r.slug);
-});
-(RP.watchlist||[]).forEach(([x,n])=>{const r=R.find((q)=>q.slug===x);if(!r||!r.on_watchlist||n!==r.rank)bad.push("refit watchlist " + x);});
-const wl=R.filter((r)=>r.on_watchlist).length;
-if(wl!==WATCH||wl!==SUM.watchlist_on_board||wl!==SUM.watchlist)bad.push("watchlist " + wl);
-const all=R.concat(EX);
-if(new Set(all.map((x)=>x.slug)).size!==all.length)bad.push("duplicate slug");
-if(all.length!==SUM.protocols)bad.push("total " + all.length);
-if(R.length!==SUM.candidates)bad.push("candidates " + R.length);
-if(EX.length!==SUM.excluded)bad.push("excluded " + EX.length);
-if(RECORDED + OTHER!==EX.length)bad.push("excluded split");
-const ok=bad.length===0,box=el("#verify");
-box.className="verify " +(ok?"ok":"bad");
-box.textContent=ok
-?R.length +"/" + R.length +" verified & repriced · " + steps.toLocaleString("en-US")+" steps · refit in browser " +(RP.score?RP.score[1].toFixed(4)+"×":"")+" · " + WATCH +" watchlist · " + CATS +" categories"
-:"CHECK FAILED (" + bad.length +"): " + bad.slice(0,4).join(", ");
+inp.oninput=draw;
+inp.onkeydown=e=>{if(e.key==='Escape'){inp.value='';draw();}};
+draw();
 }
-document.addEventListener("click",(ev)=>{
-const t=ev.target,sort=t.closest("[data-sort]");
-if(sort){const k=sort.getAttribute("data-sort");state.dir=state.key===k?-state.dir:1;state.key=k;head();render();return;}
-const open=t.closest("[data-open]");
-if(open)return openRow(open.getAttribute("data-open"));
-const pt=t.closest("[data-point]");
-if(pt){selectedSlug=pt.getAttribute("data-point");return render();}
-const tr=t.closest("tr[data-slug]");
-if(tr)return openRow(tr.getAttribute("data-slug"));
-const nav=t.closest("[data-go]");
-if(nav){
-ev.preventDefault();
-const preset=nav.getAttribute("data-preset");
-if(preset==="")reset();
-else if(preset){state.list=preset;el("#f-list").value=preset;render();}
-go(nav.getAttribute("data-go"));
+function show(name){
+$("main").hidden=false;
+$$(".view").forEach(v=>{v.hidden=v.id!==name;});
+$$(".tab").forEach(x=>{if(x.dataset.view===name)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");});
+$(".mast").hidden=name!=="board";
+$("#detail").hidden=true;
+if(name==="board")render();
+else if(name==="model")$("#model").innerHTML=renderModelPage();
+else if(name==="records")renderRecords("records","Token records",MARKED,"These "+MARKED.length+" rows already carry a token marker, so they are not candidates. A marker is what the snapshot says, not proof the token still trades.");
+else if(name==="aside")renderRecords("aside","Set aside",ASIDE,"These "+ASIDE.length+" rows were set aside by shape: a version, bridge, derivative or wrapper. This board's rule, not a verdict on the protocol.");
+window.scrollTo(0,0);
 }
+const CO=RID.coefficients||{},ME=RID.means||{},SD=RID.sd||{};
+const clampNum=v=>Math.max(-50,Math.min(50,v));
+const Gof=c=>(c==null||!isFinite(c)?1:Math.sqrt(1+clampNum(c)/ 100));
+const Mof=d=>(d==null||!isFinite(d)||d<0?1:Math.max(0.8,Math.min(1.2,Math.pow((180+d)/545,0.2))));
+function valueOf(r,s){
+const cat=(CO.byCategory||{})[r.category],zs=(Math.log(s.tvl/ 1e8) - ME.size) /SD.size,zc=(Math.log(1+s.chains)- ME.chains)/SD.chains;
+const base=CO.intercept+CO.size*zs+CO.chains*zc+(cat==null?0:cat);
+const g=Gof(s.change),m=Mof(s.days),exact=1e7*Math.exp(base)*g*m;
+return{value:Math.round(exact),exact,g,m};
+}
+function hitOf(r){
+let out=null;
+if(RP.ok)for(const s of DROPS){
+const alt=dropFit(s),v=alt.ok?alt.values[r.slug]:null;
+if(v==null)continue;
+const d=Math.abs(Math.log(v/ r.implied_value_usd));
+if(!out||d>out.d)out={slug:s,value:v,rank:alt.ranks[r.slug],d};
+}
+if(out)out.name=(D.snapshot.protocols.find(q=>q.slug===out.slug)||EX.find(q=>q.slug===out.slug)||{}).name||out.slug;
+return out;
+}
+function openRow(slug){
+const r=R.find(x=>x.slug===slug);
+if($('#detail').hidden&&r)backY=window.scrollY||0;
+if(!r)return;
+const band=r.refit.rank_band,sc=r.scenario||{},as=sc.assumptions||{},tr=sc.trial||{},sim=SIM.get(r.slug);
+const days0=r.age.status==='known'?r.age.days:null,hit=hitOf(r),peers=r.refit.category_peers;
+const chainsAll=(r.chains||[]).join(', ')||'—',stepHtml=(r.farm_steps||[]).map(s=>'<li><p>'+esc(s.text)+'</p><div class=m><span>'+s.minutes+' min</span><span>$'+(s.cost_usd||0)+'</span><span class=ph>'+esc(s.phase)+'</span></div><p class=st>'+esc(s.stop)+'</p></li>').join('');
+const comp=(r.refit.comparables||[]).map(c=>'<tr><td>'+esc(c.name)+'<td class=r>'+short(c.tvl_usd)+'<td class=r>'+(c.mcap_usd>0?usd(c.mcap_usd):'—')+'</tr>').join('');
+const box=(id,k)=>'<div class=o><span>'+k+'</span><b class=n id='+id+'>—</b></div>';
+const inp=(id,k,v)=>'<label class=f><span>'+esc(k)+'</span><input id="'+esc(id)+'" type=number step=any value="'+esc(v==null?"":v)+'" aria-label="'+esc(k)+'"></label>';
+$('#detail').innerHTML='<div id=row>'+
+'<div class=dh><button class=btn id=back>← Board</button><div><h1>'+esc(r.name)+(r.on_watchlist?' ★':'')+'</h1>'+
+'<p class=sub>#'+r.rank+' of '+N.ranked+' · '+esc(r.slug)+' · '+esc(r.category||'no category')+' · '+esc(chainsAll)+'</p></div>'+
+'<div class=nav2><button class=btn id=prev>↑ Prev</button><button class=btn id=next>Next ↓</button></div></div>'+
+'<div class=big><div><span>Conditional cap</span><b>'+usd(r.implied_value_usd)+'</b><i>market cap if a token existed, at this record</i></div>'+
+'<div><span>TVL · 7d · Days</span><b>'+short(r.raw.tvl_usd)+' · '+pct(r.raw.change_7d)+' · '+(days0==null?'—':Math.round(days0)+'d')+'</b><i>snapshot '+esc(D.as_of)+'</i></div>'+
+'<div><span>Rank band</span><b>#'+band.p10+'–#'+band.p90+'</b><i>P10–P90 of '+band.reps+' refits · top 10 '+band.top10+' times</i></div>'+
+'<div><span>Marker similarity</span><b>'+(sim==null?'—':(sim*100).toFixed(0)+'%')+'</b><i>record similarity, not a launch probability</i></div>'+
+'<div><span>Decision</span><b class="tag t-'+esc(decOf(r))+'">'+esc(decOf(r))+'</b><i>'+esc(sc.decision_reason||'')+'</i></div></div>'+
+(guardOf(r)?'<p class=warn>'+esc(guardOf(r))+'</p>':'')+
+'<div class=two><div>'+
+'<div class=card><h2>What-if · same model, edited inputs</h2><div class=sim>'+inp('w-tvl','TVL',r.raw.tvl_usd)+inp('w-7d','7-day %',r.raw.change_7d)+inp('w-days','Days',days0)+'</div>'+
+'<div class="out three">'+box('w-val','Model value')+box('w-rank','Rank')+box('w-diff','vs board')+'</div>'+
+'<p class=dim id=w-fac></p><p class=warn id=w-warn></p><button class=btn id=w-reset>Reset inputs</button>'+
+'<p class=dim>'+peers+' same-category '+(peers===1?'peer':'peers')+' back this row.</p>'+
+(RP.tests?'<p class=dim>Empirical error band ×'+RP.tests.factor.toFixed(2)+': '+usd(r.implied_value_usd/RP.tests.factor)+' – '+usd(r.implied_value_usd*RP.tests.factor)+' (family-fold spread, not a confidence interval)</p>':'')+
+(hit?'<p class=dim>Most sensitive peer: removing <b>'+esc(hit.name)+'</b> gives '+usd(hit.value)+' at #'+(hit.rank||'—')+' ('+(hit.d>0?'largest':'no')+' absolute log shift over '+DROPS.length+' deletions)</p>':'')+
+'<details><summary>Formula and comparables</summary><p class=dim>value = 1e7 × exp(base) × G × M; base = intercept+size × '+CO.size.toFixed(4)+'+chains × '+CO.chains.toFixed(4)+'+category</p><table class=tbl><tr><th>Comparable<th class=r>TVL<th class=r>Cap</tr>'+comp+'</table></details></div>'+
+'<div class=card><h2>Paper trial · nothing is paid</h2><p class=dim>Original value '+usd(r.implied_value_usd)+' and TVL '+short(r.raw.tvl_usd)+'.</p><div class="sim four">'+inp('b-cap','Capital $',as.simulated_capital_usd)+inp('b-apr','Cost %/yr',as.annual_cost_pct)+inp('b-days','Days',as.simulated_days)+inp('b-fee',(tr.tx||1)+' × Fee $',(tr.feeEach||0))+inp('b-hour','Hourly $',as.hourly_rate_usd)+inp('b-pool','Reward pool % of cap',tr.poolPct)+inp('b-eligible','Eligible % of TVL',tr.eligiblePct)+'</div>'+
+'<div class="out four">'+box('b-time','Time')+box('b-carry','Capital cost')+box('b-fees','Fees')+box('b-be','Break-even')+box('b-gross','Gross at pool')+box('b-net','Net at pool')+box('b-zero','Zero-reward loss')+box('b-share','Share')+box('b-need','Pool % needed')+'</div>'+
+`<p class=warn id=b-err></p><button class=btn id=b-reset>Reset trial</button><p class=dim>Cost = time + carry + fees. Gross = pool × capital / (capital + eligible TVL). Reward unknown. unit ${esc(tr.unit || "\u2014")} · check ${esc(tr.check || "\u2014")}</p></div>`+
+'</div><div><div class=card><h2>Seven read-only steps · '+(r.farm_steps||[]).reduce((x,s)=>x+s.minutes,0)+' min · $0</h2><ol class=steps>'+stepHtml+'</ol></div></div></div>'+
+'</div>';
+$("main").hidden=true;
+$('#detail').hidden=false;
+bindDetail(r,as,tr,days0);
+$('#back').onclick=()=>closeDetail();
+const at=current.findIndex(x=>x.slug===slug);
+$('#prev').disabled=at<=0;$('#next').disabled=at<0||at>=current.length - 1;
+$('#prev').onclick=()=>{if(at>0)openRow(current[at - 1].slug);};
+$('#next').onclick=()=>{if(at>=0&&at<current.length - 1)openRow(current[at+1].slug);};
+window.scrollTo(0,0);
+}
+var backY=0;
+function closeDetail(){$('#detail').hidden=true;$('#detail').innerHTML='';$('main').hidden=false;show('board');window.scrollTo(0,backY);}
+const rd=id=>{const raw=String($(id).value).trim();if(!raw)return{blank:true};const v=+raw;return isFinite(v)?{v}:{bad:true};};
+function bindDetail(r){
+const B=['#b-cap','#b-apr','#b-days','#b-fee','#b-hour','#b-pool','#b-eligible'],BO=['#b-time','#b-carry','#b-fees','#b-be','#b-gross','#b-net','#b-zero','#b-share','#b-need'],W=['#w-val','#w-rank','#w-diff','#w-fac'];
+const tx=(r.scenario.trial||{}).tx||1,mins=r.farm_steps.reduce((x,s)=>x+s.minutes,0),warn=$('#w-warn'),err=$('#b-err');
+const set=(ids,v,why)=>{ids.forEach(id=>{$(id).textContent=v;});if(why)warn.textContent=why;};
+const sign=x=>(x>=0?'+':'\u2212')+usd(Math.abs(x));
+function calc(){
+const t=rd('#w-tvl'),c=rd('#w-7d'),d=rd('#w-days');
+const bad=!(t.v>0)||t.blank||t.bad||c.bad||d.bad||(d.v!=null&&d.v<0);
+if(bad)return set(W,'—',!(t.v>0)||t.blank?'TVL must be a positive number.':'Enter a number, 7d and days may be blank.');
+if(t.v>1e13)return set(W,'—','That TVL is far outside the record.');
+warn.textContent='';
+const o=valueOf(r,{tvl:t.v,change:c.blank?null:clampNum(c.v),days:d.blank?null:d.v,chains:r.chains.length});
+const ahead=R.filter(x=>x.slug!==r.slug&&(x.implied_value_usd>o.value||(x.implied_value_usd===o.value&&x.slug<r.slug))).length;
+const diff=o.value - r.implied_value_usd,base=o.g*o.m?o.exact/(o.g*o.m):NaN,g2=base*o.g;
+$('#w-val').textContent=usd(o.value);
+$('#w-rank').textContent='#'+(ahead+1)+'/'+N.ranked;
+$('#w-diff').textContent=diff?sign(diff):'same';
+$('#w-fac').textContent='Base '+usd(base)+' \u2192 G \u00d7'+o.g.toFixed(4)+' ('+sign(g2 - base)+') \u2192 M \u00d7'+o.m.toFixed(4)+' ('+sign(o.value - g2)+') \u2192 '+usd(o.value);
+}
+['#w-tvl','#w-7d','#w-days'].forEach(id=>{$(id).oninput=calc;});
+$('#w-reset').onclick=()=>{['#w-tvl','#w-7d','#w-days'].forEach(id=>{$(id).value=$(id).defaultValue;});calc();};
+calc();
+function trial(){
+const v=B.map(rd),why=v.some(x=>x.bad)?'Enter a number in every field.':v.some(x=>x.blank)?'Every field needs a value.':v.some(x=>x.v<0)?'Values cannot be negative.':!(v[0].v>0)?'Capital must be above zero.':v[0].v>1e12?'Capital is far outside this exercise.':v[5].v>100||v[6].v>100?'A share cannot exceed 100.':'';
+if(why){set(BO,'—');err.textContent=why;return;}
+err.textContent='';
+const[cap,apr,days,fee,hour,pool,eligible]=v.map(x=>x.v);
+const time=(mins*hour)/60,carry=(cap*days*apr)/36500,fees=tx*fee,bill=Math.round((time+carry+fees)*100)/100;
+const size=cap+(r.raw.tvl_usd*eligible)/100,share=size>0?cap/ size : NaN, gross = ((r.implied_value_usd * pool) /100)*share;
+const need=r.implied_value_usd>0&&share>0?bill/ share /r.implied_value_usd*100:NaN;
+const put=(id,x)=>{$(id).textContent=x;};
+put('#b-time',mins+' min \u00b7 '+usd2(time));
+put('#b-carry',usd2(carry));
+put('#b-fees',usd2(fees));
+put('#b-be',usd2(bill));
+put('#b-gross',usd2(gross));
+put('#b-net',usd2(gross - bill));
+put('#b-zero',usd2(-bill));
+put('#b-share',isFinite(share)?(share*100).toFixed(4)+'%':'—');
+put('#b-need',isFinite(need)?need.toFixed(3)+'%':'—');
+}
+B.forEach(id=>{$(id).oninput=trial;});
+$('#b-reset').onclick=()=>{B.forEach(id=>{$(id).value=$(id).defaultValue;});trial();};
+trial();
+}
+$("#q").oninput=e=>{state.q=e.target.value;render();};
+SEL.forEach(([s,k])=>{$(s).onchange=e=>{state[k]=e.target.value;render();};});
+$("#f-peers").onclick=()=>{state.peers=!state.peers;$("#f-peers").setAttribute("aria-pressed",String(state.peers));render();};
+$("#f-guard").onchange=e=>{state.guard=e.target.checked;render();};
+$("#reset").onclick=reset;
+$("#export").onclick=()=>{
+const data={as_of:D.as_of,source:"data.js snapshot",groups:N,filters:state,rows:current.map(r=>({slug:r.slug,name:r.name,category:r.category,chains:r.chains,rank:r.rank,value_usd:r.implied_value_usd,marker_similarity:SIM.has(r.slug)?SIM.get(r.slug):null,decision:decOf(r),guard:guardOf(r),rank_band:r.refit.rank_band,peers:r.refit.category_peers,trial:(r.scenario||{}).trial||null,assumptions:(r.scenario||{}).assumptions||null,plan:r.farm_steps||[]}))};
+const a=document.createElement("a");
+a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:"application/json"}));
+a.download="tideline-"+D.as_of+".json";
+a.click();
+};
+document.addEventListener("click",ev=>{
+const tg=ev.target,sort=tg.closest("[data-sort]");
+if(sort){const k=sort.dataset.sort;state.dir=state.key===k?-state.dir:1;state.key=k;head();render();return;}
+const pt=tg.closest("[data-point]");
+if(pt){sel=pt.getAttribute("data-point");render();return;}
+const op=tg.closest("[data-open]");
+if(op){openRow(op.dataset.open);return;}
+const tr=tg.closest("tr[data-slug]");
+if(tr){sel=tr.dataset.slug;render();openRow(sel);return;}
+const tab=tg.closest("[data-view]");
+if(tab){show(tab.dataset.view);return;}
+const go=tg.closest("[data-go]");
+if(go){show(go.dataset.go);return;}
 });
-document.addEventListener("keydown",(ev)=>{
-if(ev.key==="Escape"){if(view==="row"){show("board");window.scrollTo(0,backScroll);}else if(view!=="board")go("board");return;}
-const slug=document.activeElement&&document.activeElement.getAttribute&&document.activeElement.getAttribute("data-slug");
-if(ev.key==="Enter"&&slug){ev.preventDefault();openRow(slug);}
+document.addEventListener("keydown",ev=>{
+if(ev.key==="Escape"&&!$("#detail").hidden){closeDetail();return;}
+if(ev.key!=="Enter")return;
+const tr=document.activeElement&&document.activeElement.closest("tr[data-slug]");
+if(tr){ev.preventDefault();openRow(tr.dataset.slug);}
 });
-[["#q","q","input",true],["#f-cat","cat","change"],["#f-chain","chain","change"],["#f-list","list","change"],["#f-dec","dec","change"]].forEach(([id,key,ev,trim])=>
-el(id).addEventListener(ev,(e)=>{state[key]=trim?e.target.value.trim():e.target.value;render();}));
-const peersBtn=el("#f-peers");
-peersBtn.addEventListener("click",()=>{
-state.peers=!state.peers;
-peersBtn.setAttribute("aria-pressed",String(state.peers));
-peersBtn.className="btn" +(state.peers?" primary":"");
-render();
-});
-el("#reset").addEventListener("click",reset);
-audit();
+verify();
 head();
 render();
-show("board");
+window.tidelineViews={openRow,show,render,state};
 })();

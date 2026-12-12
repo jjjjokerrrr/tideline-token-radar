@@ -1,6 +1,6 @@
 // lib/model.ts - token-radar conditional implied value (Node 22 native TS, no deps).
 //
-// value = TVL * c^w * s^(1-w), rounded to whole US dollars
+// Legacy baseline (not the board order): value = TVL * c^w * s^(1-w), whole dollars
 //   c = ordinary median of same-category mcap/TVL peers
 //   s = median of the 15 peers nearest in |ln(TVL ratio)| (slug breaks ties)
 //   n = peer count, w = n/(n+5)  (w = 0 with no peers)
@@ -10,11 +10,11 @@
 // Identity: gecko_id is the dedupe key first, then symbol; a non-empty gecko_id
 // OR a non-empty shared symbol excludes a peer. Dates use as_of alone.
 //
-// Since the second model, every row also carries a refit block: an independent
-// ridge estimate from lib/refit.ts, shown with its own evidence. The legacy
-// value above stays the board order and is never displaced by it.
+// The board order and the headline value come from the refit block below: a
+// Huber ridge from lib/refit.ts. The legacy formula above is kept as a baseline
+// and never sets the order.
 
-import { bootstrap, decompose, fitModel as fitRefit, pricedLibrary, runFolds, signalsFor, testPopulation } from "./refit.ts";
+import { bootstrap, decompose, familyKey, fitModel as fitRefit, pricedLibrary, runFolds, signalsFor, testPopulation } from "./refit.ts";
 
 export interface RawProtocol {
   slug: string;
@@ -218,6 +218,9 @@ export interface Row {
     components: { feature: string; raw: number; z: number; contribution: number }[];
     category_peers: number;
     weak_evidence: boolean;
+    // marker state read straight from the snapshot, used only for the risk note
+    has_token_marker: boolean;
+    family_has_marker: boolean;
     comparables: { name: string; slug: string; tvl_usd: number; mcap_usd: number }[];
     signals: { kind: string; text: string }[];
     rank_band: { p10: number; p90: number; median: number; top10: number; reps: number; note: string };
@@ -428,6 +431,8 @@ export function buildRadar(snap: Snapshot) {
       components: d.components,
       category_peers: sameCat.length,
       weak_evidence: sameCat.length < 3,
+      has_token_marker: r.raw.gecko_id != null || r.raw.symbol != null,
+      family_has_marker: protocols.some((q) => q.slug !== r.slug && familyKey(q.slug) === familyKey(r.slug) && (q.gecko_id != null || q.symbol != null)),
       comparables: compared.map((c) => ({ name: c.name, slug: c.slug, tvl_usd: c.tvl, mcap_usd: c.mcap })),
       signals: signalsFor({ change: r.raw.change_7d, age: r.age.status === "known" ? r.age.days : null, peerCount: sameCat.length }),
       rank_band: {

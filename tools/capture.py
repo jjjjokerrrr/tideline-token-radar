@@ -51,10 +51,26 @@ def build(snapshot: Path, workdir: Path) -> Path:
     return index
 
 
+VIEW = (1440, 960)
+
+FULLY_ON_SCREEN = '''([el, [w, h]]) => {
+  const b = el.getBoundingClientRect();
+  return b.width > 0 && b.height > 0 && b.left >= 0 && b.top >= 0 && b.right <= w && b.bottom <= h;
+}'''
+
+def on_screen(page, selector: str) -> bool:
+    """True when every match sits fully inside the viewport and has a real box."""
+    handles = page.query_selector_all(selector)
+    if not handles:
+        return False
+    return all(page.evaluate(FULLY_ON_SCREEN, [h, list(VIEW)]) for h in handles)
+
 def settle(page):
     page.wait_for_load_state("load")
     page.evaluate("document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true")
     page.wait_for_timeout(250)
+    page.mouse.move(1438, 900)
+    page.evaluate("window.scrollTo(0, 0)")
 
 
 def main():
@@ -116,45 +132,67 @@ def main():
                 ctx = browser.new_context(offline=True, viewport={"width": 1440, "height": 960}, device_scale_factor=1)
                 page = ctx.new_page()
                 page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on("request", lambda r: None if r.url.startswith("file:") else errors.append("offline: " + r.url))
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
 
-                # 1. the default board, from the top of the page
+                # 1. the default board from the top: its checks pass, ten columns, ten rows on screen
                 page.goto(url)
                 settle(page)
                 page.evaluate("window.scrollTo(0, 0)")
+                verify = page.inner_text("#verify")
+                if "bad" in (page.get_attribute("#verify", "class") or "") or "Checks failed" in verify:
+                    sys.exit(f"capture: the page reports failed checks: {verify!r}")
+                cols = page.eval_on_selector_all("#head th", "els => els.length")
                 expected_rows = len(board["rows"])
                 total = page.eval_on_selector_all("#body tr", "els => els.length")
                 if total != expected_rows:
                     sys.exit(f"capture: the board shows {total} rows, board.json has {expected_rows}")
+                if cols != 10:
+                    sys.exit(f"capture: the board shows {cols} columns, expected 10")
+                visible = page.eval_on_selector_all(
+                    "#body tr",
+                    "els => els.filter(e => { const b = e.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }).length")
+                if visible < 10:
+                    sys.exit(f"capture: only {visible} board rows are on the first screen, expected 10 or more")
+                points = page.eval_on_selector_all("#panel svg [data-point]", "els => els.length")
+                if points < 5:
+                    sys.exit(f"capture: the chart shows {points} points, expected a populated scatter")
                 page.screenshot(path=str(outdir / "1-board.png"))
 
-                # 2. Axis: search, open the first row, and verify what the detail must show
+                # 2. Axis: search, open the first row, check the detail figures and seven steps
                 page.fill("#q", "Axis")
                 page.wait_for_timeout(200)
                 page.click("#body tr:first-child")
                 page.wait_for_selector("#row:not([hidden])", timeout=5000)
                 settle(page)
                 detail = page.inner_text("#row")
-                for needle in (axis_value, axis_rank, "ZEROBASE", budget_text):
+                for needle in (axis_value, axis_rank, "ZEROBASE"):
                     if needle not in detail:
-                        sys.exit(f"capture: the detail view lacks {needle!r} (Axis {axis_value}, rank {axis_rank}, break-even {budget_text})")
+                        sys.exit(f"capture: the detail view lacks {needle!r} (Axis {axis_value}, rank {axis_rank})")
                 w_val = page.inner_text("#w-val").strip()
                 w_rank = page.inner_text("#w-rank").strip()
+                if w_rank != f"{axis_rank}/{total}":
+                    sys.exit(f"capture: rank field reads {w_rank!r}, expected {axis_rank}/{total}")
+                if w_val != axis_value:
+                    sys.exit(f"capture: sandbox shows {w_val!r}, board says {axis_value}")
+                for sel in ("#b-be", "#w-val", "#b-need"):
+                    if not on_screen(page, sel):
+                        sys.exit(f"capture: {sel} is not fully on the first screen of the detail")
                 b_be = page.inner_text("#b-be").strip()
-                if w_val != axis_value or not w_rank.startswith(axis_rank + " "):
-                    sys.exit(f"capture: sandbox shows {w_val!r} / {w_rank!r}, board says {axis_value} / {axis_rank}")
                 if b_be != budget_text:
                     sys.exit(f"capture: budget shows {b_be!r}, data.js says {budget_text}")
                 steps = page.eval_on_selector_all("#row .steps > li", "els => els.filter(e => e.offsetHeight > 0).length")
                 if steps != 7:
                     sys.exit(f"capture: the plan shows {steps} steps, expected 7")
+                if not on_screen(page, "#row .steps > li"):
+                    sys.exit("capture: a plan step is not fully on the first screen of the detail")
                 page.screenshot(path=str(outdir / "2-detail.png"))
 
-                # 3. Basis Trading only, the filter evidence bar visible, from the top
+                # 3. Basis Trading only: its rows, the pool card and its buttons on screen
                 page.goto(url)
                 settle(page)
                 page.select_option("#f-cat", "Basis Trading")
-                page.wait_for_timeout(250)
+                page.wait_for_timeout(300)
                 page.evaluate("window.scrollTo(0, 0)")
                 count = page.eval_on_selector_all("#body tr", "els => els.length")
                 if count != expected_basis:
@@ -164,10 +202,20 @@ def main():
                 bar = page.inner_text("#fbar")
                 if basis_median_text not in bar:
                     sys.exit(f"capture: the filter bar lacks the median {basis_median_text}: {bar!r}")
-                page.mouse.move(1436, 956)
+                for sel in ("#pool", "#pool-out"):
+                    if not on_screen(page, sel):
+                        sys.exit(f"capture: {sel} is not fully on screen under the table")
+                buttons = page.eval_on_selector_all(
+                    "#pool-out [data-open]",
+                    "els => els.filter(e => { const b = e.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }).length")
+                if buttons < expected_basis:
+                    sys.exit(f"capture: {buttons} pool buttons are on screen, expected {expected_basis}")
+                if not page.inner_text("#pool-n").strip():
+                    sys.exit("capture: the pool card shows no cover-cost count")
+                page.mouse.move(1438, 900)
                 page.wait_for_timeout(150)
                 page.screenshot(path=str(outdir / "3-filtered.png"))
-                print("capture: basis trading rows:", count, "| filter bar:", bar.replace("\n", " ")[:120])
+                print("capture: basis trading rows:", count, "| filter bar:", bar.replace(chr(10), " ")[:120])
             finally:
                 browser.close()
 
