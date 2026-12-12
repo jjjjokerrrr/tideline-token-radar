@@ -120,8 +120,12 @@ const CLASS: Record<Family, ClassSpec> = {
   basis: {
     metric: "hedged notional",
     path: "Read basis terms; describe the hedged leg.",
-    sim: (cap, d, cash) => "Paper: " + cap + " for " + d + " days; cost " + cash + " = $6.16 carry + $10.00 fee; find the net funding that breaks even.",
-    ledger: "Log basis, hedge leg and redemption date.",
+    sim: (cap, d, cash) => {
+      var n0 = Number(cap.replace(/[^0-9.]/g, "")), bill = Number(cash.replace(/[^0-9.]/g, ""));
+      var pct = n0 > 0 ? (bill / n0) * 100 : 0;
+      return "Paper: " + cap + ", " + d + " days, bill " + cash + "; needs net funding " + pct.toFixed(3) + "% of capital over the term.";
+    },
+    ledger: "Ledger: basis, hedge leg, redemption",
     post: "Check the hedge venue still publishes a basis and redemptions settle on time",
     daily_log: true, extra_docs: true,
   },
@@ -307,6 +311,20 @@ export function planMinutes(row: Row): number[] {
   ];
 }
 
+// A short amount, used inside sentences ("$1,500.0k" is wrong, so keep the full
+// money() string and only shorten where a sentence would overflow).
+const usd = (v: number) => "$" + Math.round(v).toLocaleString("en-US");
+const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "\u2212" : "") + Math.abs(v).toFixed(2) + "%";
+
+// When the reader re-reads, by decision. The date is the reader's own schedule,
+// not a claim about what will be published by then.
+function recheckDay(decision: string, age: number | null): number {
+  if (decision === "RECHECK") return 7;
+  if (decision === "TRACE") return 7;
+  if (decision === "OBSERVE") return age == null ? 30 : Math.max(1, 90 - age);
+  return 30;
+}
+
 export function buildFarmSteps(row: Row): FarmStep[] {
   const c = CLASS[familyOf(row)];
   const chain = row.chains[0] ?? "an unrecorded chain";
@@ -314,34 +332,65 @@ export function buildFarmSteps(row: Row): FarmStep[] {
   const n = row.refit.category_peers;
   const chg = row.raw.change_7d;
   const age = row.age.status === "known" ? Math.round(row.age.days as number) : null;
-  const a = buildScenario(row).assumptions;
-  const cap = money(a.simulated_capital_usd);
-  const days = a.simulated_days;
-  const cash = money(cents(a.simulated_capital_usd * (a.annual_cost_pct / 100) * (days / 365) + a.extra_fee_usd));
+  const sc = buildScenario(row);
+  const f = sc.assumptions;
+  const cap = money(f.simulated_capital_usd);
+  const days = f.simulated_days;
+  const cash = money(cents(f.simulated_capital_usd * (f.annual_cost_pct / 100) * (days / 365) + f.extra_fee_usd));
+  const total = money(cents(sc.break_even_usd));
   const mins = planMinutes(row);
+  const tvl = row.raw.tvl_usd;
+  const floor90 = Math.round(tvl * 0.9);
+  const band = row.refit.rank_band;
+  const when = recheckDay(sc.decision, age);
+  const whenText = sc.decision === "TRACE" ? "in " + when + " days, after tracing peers"
+    : sc.decision === "RECHECK" ? "in " + when + " days: the last read was volatile or missing a field"
+    : sc.decision === "OBSERVE" ? "in " + when + " days, at 90 days tracked"
+    : "in " + when + " days (monthly read)";
   const d: Draft[] = [];
-  d.push({ stop: "Stop if TVL moved over 10% since the snapshot.",
-    text: "Read " + row.name + " (" + chain + "): " + money(row.raw.tvl_usd) + " TVL, rank #" + row.rank + ", " + row.as_of + "." });
+  d.push({
+    stop: "Stop: TVL < " + usd(floor90) + " on re-read.",
+    text: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank + " on " + row.as_of + ". Re-read " + whenText + ".",
+  });
   if (n === 0) {
-    d.push({ stop: "Stop if a peer appears with no recorded cap.",
-      text: "No " + cat + " comparables, so the rank is structural; read band #" + row.refit.rank_band.p10 + "–" + row.refit.rank_band.p90 + "." });
+    d.push({
+      stop: "Stop if a peer appears with no recorded cap.",
+      text: "No " + cat + " comparables: the rank is structural, not a comparison.",
+    });
   } else if (n < 3) {
-    d.push({ stop: n === 1 ? "Stop if the peer cannot be validated." : "Stop if either comparable cannot be validated.",
-      text: "Only " + n + " " + cat + (n === 1 ? " comparable: check " : " comparables: check ") + (row.refit.comparables[0]?.name ?? "the nearest") + " still reports TVL and cap." });
+    d.push({
+      stop: "Stop if the peer cannot be validated now.",
+      text: "Only " + n + " " + cat + (n === 1 ? " comparable (" : " comparables (") + (row.refit.comparables[0]?.name ?? "the peer") + (n === 1 ? "); confirm its TVL and cap today." : "); confirm both today."),
+    });
   } else {
-    d.push({ stop: "Stop if a comparable drops its figures.",
-      text: n + " " + cat + " comparables, e.g. " + (row.refit.comparables[0]?.name ?? "the nearest") + "; confirm each still reports its TVL and cap." });
+    d.push({
+      stop: "Stop if a peer drops figures today.",
+      text: n + " " + cat + " comparables, e.g. " + (row.refit.comparables[0]?.name ?? "the nearest") + "; confirm each reports TVL and cap today.",
+    });
   }
-  d.push({ stop: "Stop if eligibility or the unit is unstated.",
-    text: "Docs: check eligibility and whether " + c.metric + " is counted; else 'undisclosed'." });
-  d.push({ stop: "Stop if no exit terms are published.",
-    text: c.path + " Exit: window and any lock, or 'unknown'." });
-  d.push({ stop: "Stop if a step needs a signature.",
-    text: c.sim(cap, days, cash) });
-  d.push({ stop: "Stop if no unit, rule or date is stated.",
-    text: c.ledger + " Match step 3's rule over the same " + days + " days." });
-  d.push({ stop: "Stop on unverified contract, terms or fee.",
-    text: "After launch: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + "; weigh any net amount of unknown size against the paper cost." });
+  d.push({
+    stop: "Stop if eligibility or unit is unstated.",
+    text: "Docs now: eligibility, " + c.metric + ", period; 'undisclosed' if absent.",
+  });
+  d.push({
+    stop: "Stop if no exit terms are published.",
+    text: c.path + " Terms: route, lock, exit? Else 'unknown'.",
+  });
+  d.push({
+    stop: "Stop if a step needs a signature.",
+    text: c.sim(cap, days, cash),
+  });
+  // Day 0 / 7 / 30: the same three figures read three times, so a reader can put
+  // the snapshot value beside the paper record instead of assuming a trend.
+  const nowTxt = chg == null ? "Day-0 7d missing (G=1)" : "Day-0 7d " + sign(chg);
+  d.push({
+    stop: "Stop if no unit, rule or date is stated.",
+    text: c.ledger.replace(/\.$/, "") + "; " + nowTxt + "; compare days 0, 7, 30.",
+  });
+  d.push({
+    stop: "Stop on unverified address, terms or fee.",
+    text: "After launch: official address, vesting terms; net payout vs " + total + ". Reward unknown.",
+  });
   const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
   const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
   return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i] }));

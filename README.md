@@ -24,77 +24,76 @@ python tools/capture.py --input path/to/snapshot.json --out screenshots   # thre
 ```
 
 Node v22.23.5 runs the TypeScript directly; there are no dependencies. The page is plain
-`file://` HTML and reads `../data.js` relative to `dashboard/index.html`, so it works with
-no network. `capture.py` needs Python Playwright and a locally installed Chromium or Edge.
+`file://` HTML reading `../data.js` relative to `dashboard/index.html`, so it works with no
+network. `capture.py` needs Python Playwright and a local Chromium or Edge.
 
-## Read the board
+## First pass
 
-The header counts the snapshot in full: **207 pre-token candidates** (no token recorded),
-**40/40** of the watchlist, **+167 extended** candidates, **416 recorded** (a gecko id or
-symbol is present, which does not by itself prove the token trades), **135 other
-exclusions**, and **758** protocols. Clicking a count applies the matching filter or tab.
+1. Open the board. The mast's pick card shows the highest-ranked **STUDY** row in the current
+   filter; only when none is present does it fall back to the best-ranked row and label that
+   row's own decision. On a clean load it is **OnRe #4** ($31,590,154, 9 peers, 110 min,
+   break-even $126.16). Click **Open 7-step paper plan** to read and adjust it.
+2. Choose category **Basis Trading**: the pick becomes **Tori Finance #21** ($18,354,679,
+   115 min, break-even $131.16). The same eight-row group drives the interval chart on the right.
+3. Search **Axis**: it is **#26** with a conditional value of **$16,825,941**. Its plan re-reads
+   in 4 days, when tracking reaches 90 days, with a stop at TVL below $63,130,819.
+   Break-even is $115.00 study + $6.16 carry + $10.00 fees = **$131.16**.
 
-Every ranked row carries its rank, TVL, 7-day change, tracked days, implied value, a
-research label and its evidence: same-category peers, their TVL and market cap, the rank
-band over 120 resampled refits, and a seven-step read-only plan with minutes, a stop rule
-and a paper cost. Sort any column, press Enter on a row, and return to the board with
-the same filter, sort and scroll position.
+Filters compose: search, category, chain, watchlist/extended, decision and **≥3 peers** stack
+with each other, and Reset clears all of them. **Top 10** is the number of the 120 resampled
+refits in which the row placed in the top ten, not a probability. The **P10–P90 rank band**
+is the spread of that same refitting, not a forecast.
 
-Exclusions are listed, searchable and stay in two tables: **Token records** (416 rows) and
-**Other exclusions** (135: bridges, wrapped and staked lines, exchanges, older versions).
+The paper budget and the what-if sandbox change only the figures you type: the plan and the
+board are loaded from the snapshot. Two hundred and seven rows carry a value; **416 recorded**
+rows (a gecko id or symbol is present, which does not prove the token trades) and **135 other
+exclusions** are listed in their own searchable tables.
 
 ## The model
 
-```
-value = 10^7 * exp(base) * G * M
-base  = intercept + b_size*z(ln(TVL/1e8)) + b_chains*z(ln(1+chains)) + b_category
-target: y = ln(mcap/1e7) - ln G - ln M      (G and M are multiplied back once)
-G     = sqrt(1 + clip(7d, -50, 50)/100)     bounds 0.7071 .. 1.2247
-M     = clip(((180 + days)/545)^0.2, 0.8, 1.2)   days is listed-tracking age
-```
+The third-version estimator is unchanged: `value = 10^7 * exp(base) * G * M`, with `base` a
+ridge fit on `ln(mcap/1e7) − ln G − ln M`, `G = sqrt(1 + clip(7d, −50, 50)/100)` and
+`M = clip(((180 + days)/545)^0.2, 0.8, 1.2)`. 128 priced comparables give 90 training rows.
+Only the plan wording and the checks on this page are new.
 
-`base` is a ridge fit (`diag(0,3,3,5,...)`) with 20 weighted passes, the first unweighted
-and the rest Huber at 3x. A missing 7-day change or tracking start contributes exactly 1
-and is flagged, so nothing is invented. 128 priced comparables give 90 training rows
-(seven excluded classes removed); the board's point estimate is one fit on all 90, and
-the 120 seeded refits describe rank stability, not a probability of launching.
+On load the browser recomputes every value from the raw TVL, 7-day change, chains and days,
+then checks ranks, ordering, the seven steps, zero-cost steps, stepping minutes, the exact
+break-even and the row totals. The mast strip shows the result; a mismatch turns it red.
 
-| Held out | Targets | V1 | V2 (G=M=1) | V3 live |
+The **Model** tab holds all 90 family-fold holdout rows with their actual, predicted and
+legacy market caps, so any figure below can be read off the page.
+
+| Held out | Targets | Legacy | No G,M | Live |
 |---|---|---|---|---|
-| Leave one out | 90 | 4.1558x | 3.214x | **3.2075x** |
-| Whole family (5 folds) | 90 | 3.8038x | **2.8905x** | 2.897x |
-| Newer tracked cohort | 26 | 3.6795x | 2.6757x | **2.6354x** |
+| Leave one out | 90 | 4.1558× | 3.2140× | **3.2075×** |
+| Whole family (5 folds) | 90 | 3.8038× | **2.8905×** | 2.8970× |
+| Newer tracked cohort | 26 | 3.6795× | 2.6757× | **2.6354×** |
 
-All three columns are scored on the same targets: exp(median |ln(predicted/actual)|), lower
-is better. Each fold removes the held
-group from the full library first and scores both models on the same targets. V3 wins two
-folds and loses the family fold to V2. The factor choice is **exploratory**: the settings
-and thresholds were chosen while looking at these same fold results on one snapshot, so they
-are not an independent blind test and the folds do not measure forward accuracy.
+Values are exp(median |ln(predicted/actual)|); all three columns score the same targets.
+In the five-fold family split **46 of 90** rows land within 3× and **51 of 90** beat the legacy
+error. The family fold is slightly worse than the no-factor fit, and the settings were compared
+while looking at these same results, so the choice is exploratory: a backtest on one snapshot
+is not a prediction.
 
-## The sample and the worksheet
-
-`tools/sample.ts` prints eight ranked rows plus two exclusion controls (`wbtc`, a bridge;
-`aave-v3`, `snapshot records symbol='AAVE' but reports no market cap`), with each row's
-raw fields, factors, rank band, comparables and decision. Running it on the current
-snapshot gives, for Axis: rank **#26**, value **$16,825,941**, 7 same-category peers,
-G 1.0116, M 0.8664, decision **OBSERVE**, seven steps of **10+15+25+10+25+20+10 = 115
-minutes** and a break-even of **$131.16** ($115.00 study + $6.16 carry + $10.00 fees).
-The paper budget lets you change capital, days, carry, fees and rate; it never touches the
-plan or the board.
+One extreme case is honest about the limits. **Rain** was held out with an actual market cap of
+**$2,646,363,290**; the model put it at **$5,464,025** and the legacy rule at $6,536,186.
+Small samples and a single snapshot allow misses like that, and the page shows the row.
 
 ## Limits
 
-One frozen snapshot; folds reuse it, so they measure fit, not future accuracy. Peer counts
-below three make the rank structural, which is why those rows ask for TRACE. No step
-transfers, signs, trades or pays anything.
+One frozen snapshot; the folds reuse it, so they measure fit, not future accuracy. Peer
+counts below three make a rank structural, which is why those rows ask for TRACE. The 1.077%
+net funding in a Basis plan is $16.16 of cost on $1,500 of paper capital over 30 days, a
+rounded ratio and not annualised. Every assumption can be edited in the paper budget; the
+listed plans stay at their initial defaults. Nothing here promises a token, a reward or a
+return, and no step transfers, signs or pays anything.
 
 ## Layout
 
 ```
 main.ts              entry point: board.json, data.js, dossier.json
 lib/model.ts         rows, exclusions, summary
-lib/refit.ts         ridge fit, G and M, folds, resampling
+lib/refit.ts         ridge fit, G and M, folds, held-out audit rows
 lib/plans.ts         per-category seven-step plans and the paper budget
 dashboard/           index.html, app.css, app.js
 tools/sample.ts      the ten-row sample

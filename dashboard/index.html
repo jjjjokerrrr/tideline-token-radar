@@ -13,7 +13,7 @@
       <svg class="wave" width="30" height="26" viewBox="0 0 30 26" aria-hidden="true"><path d="M1 17c3.2 0 4.6-9 7.8-9s4.6 12 7.8 12 4.6-10 7.8-10h3.2"/><path d="M1 22c3.2 0 4.6-5 7.8-5s4.6 8 7.8 8 4.6-7 7.8-7h3.2"/><path d="M1 12c3.2 0 4.6-7 7.8-7s4.6 9 7.8 9 4.6-7 7.8-7h3.2"/></svg>
       <b>Tideline</b>
     </a>
-    <span class="snap"><i></i>Snapshot <b id="src-date">—</b></span>
+    <span class="snap"><i></i><b id="src-date">—</b></span>
     <nav class="tabs" role="tablist">
       <button class="tab on" data-go="board" role="tab">Board</button>
       <button class="tab" data-go="model" role="tab">Model</button>
@@ -24,21 +24,24 @@
 </header>
 <main id="app">
   <section id="board" class="view">
-      <div class="top2">
-      <div class="topl">
+    <div class="mast">
+      <div class="mast-l">
         <h1>Token launch radar</h1>
-        <p class="lede">Modeled market cap if a token launched. Frozen snapshot only; no timing or reward claimed.</p>
+        <p class="lede">Conditional market cap if a token launched. Frozen snapshot only: no issue date and no reward is implied.</p>
+        <div class="verify" id="verify" role="status"></div>
       </div>
+      <div class="spot" id="spot"></div>
       <div class="heroside" id="heroside"></div>
     </div>
     <div class="facts" id="facts"></div>
-    <div class="formula"><span class="fk">value</span> = 10<sup>7</sup> × exp( base ) × G × M &nbsp;·&nbsp; <span class="fk">base</span> = ridge(TVL, chains, category) &nbsp;·&nbsp; <span class="fk">G</span> = √(1+clip(7d,±50)/100) &nbsp;·&nbsp; <span class="fk">M</span> = clip(((180+days)/545)^0.2, 0.8, 1.2)</div>
+    <div class="formula"><b>value</b> = 10<sup>7</sup>·exp(base)·G·M &nbsp;<b>base</b> = ridge(TVL, chains, category) &nbsp;<b>G</b> = √(1+clip(7d,±50)/100) &nbsp;<b>M</b> = clip(((180+days)/545)^0.2, 0.8, 1.2)</div>
     <div class="bar">
       <label class="srch"><input id="q" type="search" placeholder="Search protocol, slug or chain" autocomplete="off" aria-label="Search"></label>
       <select id="f-cat" aria-label="Category"></select>
       <select id="f-chain" aria-label="Chain"></select>
       <select id="f-list" aria-label="List"><option value="">All candidates</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
       <select id="f-dec" aria-label="Decision"><option value="">Any decision</option><option value="TRACE">TRACE</option><option value="RECHECK">RECHECK</option><option value="OBSERVE">OBSERVE</option><option value="STUDY">STUDY</option></select>
+      <button class="btn" id="f-peers" aria-pressed="false" title="Same-category trained comparables at least 3">≥3 peers</button>
       <button class="btn" id="reset">Reset</button>
       <span class="cnt" id="count"></span>
     </div>

@@ -322,9 +322,22 @@ export function familyBucket(slug: string): number {
   return parseInt(sha256Hex(familyKey(slug)).slice(0, 8), 16) % 5;
 }
 
+// One held-out row of the family fold, kept so a page or a script can recompute
+// the fold's error from the raw predictions instead of trusting a summary.
+export interface FamilyAuditRow {
+  slug: string;
+  name: string;
+  category: string;
+  bucket: number;
+  actual: number;
+  pred: number;
+  baseline: number;
+}
+
 export interface Folds {
   loo: EvalResult;
   family: EvalResult;
+  familyAudit: FamilyAuditRow[];
   cohort: EvalResult;
   shared_targets: boolean;
   details: {
@@ -374,6 +387,7 @@ export function runFolds(library: RawProtocol[], testRows: TrainingRow[], asOf: 
   const famR: { pred: number; actual: number }[] = [];
   const famA: { pred: number; actual: number }[] = [];
   const buckets: Folds["details"]["familyBuckets"] = [];
+  const familyAudit: FamilyAuditRow[] = [];
   for (let b = 0; b < 5; b++) {
     const heldFams = new Set(library.filter((p) => familyBucket(p.slug) === b).map((p) => familyKey(p.slug)));
     const inFold = new Set(library.filter((p) => familyBucket(p.slug) === b).map((p) => p.slug));
@@ -389,6 +403,10 @@ export function runFolds(library: RawProtocol[], testRows: TrainingRow[], asOf: 
       famL.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
       famR.push({ pred: decompose(fit, subject).value, actual: h.mcap });
       famA.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
+      familyAudit.push({
+        slug: h.slug, name: h.name, category: raw.category ?? "*", bucket: b,
+        actual: h.mcap, pred: decompose(fit, subject).value, baseline: valueOf(raw, trainRaw).value,
+      });
     }
   }
   const family: EvalResult = {
@@ -423,7 +441,7 @@ export function runFolds(library: RawProtocol[], testRows: TrainingRow[], asOf: 
     (cohortResult.refit.samples === cohortResult.legacy.samples) &&
     (cohortResult.refit.samples === cohortResult.ablation?.samples);
   return {
-    loo, family, cohort: cohortResult, shared_targets: sharedTargets,
+    loo, family, familyAudit, cohort: cohortResult, shared_targets: sharedTargets,
     details: {
       library: library.length,
       test_population: testRows.length,
