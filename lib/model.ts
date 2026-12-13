@@ -184,6 +184,7 @@ export interface Row {
   age: Age;
   change: { raw: number | null; clipped: number; status: "known" | "unknown"; note: string };
   on_watchlist: boolean;
+  floor_usd: number;
   kind: string;
   implied_value_usd: number;
   legacy: { implied_value_usd: number; formula: string; c: number | null; s: number; n: number; w: number; nearest_n: number };
@@ -363,7 +364,7 @@ export function buildRadar(snap: Snapshot) {
       raw: { tvl_usd: p.tvl_usd, change_7d: p.change_7d, listed_at: p.listed_at, mcap_usd: p.mcap_usd, gecko_id: p.gecko_id, symbol: p.symbol },
       as_of: asOf, age,
       change: { raw: p.change_7d, clipped: ch.value, status: ch.status, note: ch.status === "unknown" ? "change_7d is null: momentum unknown, shown as unknown and never invented" : (ch.clipped ? "change_7d " + p.change_7d + "% clipped to " + ch.value + "%" : "change_7d " + p.change_7d + "%") },
-      on_watchlist: watch.has(p.slug), kind: "subject",
+      on_watchlist: watch.has(p.slug), floor_usd: num(snap.floor_usd), kind: "subject",
       // The board value is the refit's; the legacy value is kept beside it.
       implied_value_usd: 0,
       legacy: {

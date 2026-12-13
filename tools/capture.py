@@ -40,7 +40,7 @@ def build(snapshot: Path, workdir: Path) -> Path:
     print(res.stdout.strip())
     return index
 
-VIEW = (1440, 960)
+VIEW = (1440, 1092)
 
 def settle(page):
     """Fonts and layout are done, the pointer is away and the page sits at the top."""
@@ -82,35 +82,52 @@ def main():
         onre_value = f"${onre['implied_value_usd']:,}"
         rwa = [r for r in rows if (r.get("category") or "") == "RWA"]
         watchlist = page_data.get("snapshot", {}).get("watchlist") or []
+        training = page_data.get("refit", {}).get("training_rows")
+        flagged = sum(1 for r in rows if (r.get("scenario") or {}).get("guard"))
         url = index.as_uri()
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
                 executable_path=find_browser(), headless=True,
-                args=["--disable-background-networking", "--no-first-run", "--disable-sync", "--disable-gpu", "--disable-lcd-text"])
+                args=["--disable-background-networking", "--no-first-run", "--disable-sync", "--disable-gpu", "--disable-lcd-text", "--disable-partial-raster", "--run-all-compositor-stages-before-draw", "--force-color-profile=srgb"])
             try:
-                ctx = browser.new_context(offline=True, viewport={"width": 1440, "height": 960}, device_scale_factor=1)
+                ctx = browser.new_context(offline=True, viewport={"width": 1440, "height": 1092}, device_scale_factor=1)
                 page = ctx.new_page()
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
                 page.on("request", lambda r: None if r.url.startswith("file:") else errors.append("offline: " + r.url))
                 # 1. the default board: one legend row and the whole side panel
-                page.set_viewport_size({"width": 1440, "height": 960})
+                page.set_viewport_size({"width": 1440, "height": 1092})
                 page.goto(url)
                 settle(page)
                 if page.query_selector("#checks.bad") or "OK" not in page.inner_text("#checks"):
                     sys.exit("capture: #checks fails: " + page.inner_text("#checks")[:160])
                 if len(page.query_selector_all("#body tr")) != total:
                     sys.exit("capture: the board shows " + str(len(page.query_selector_all("#body tr"))) + " rows of " + str(total))
-                if len(page.query_selector_all("circle.pt")) != total:
-                    sys.exit("capture: the side chart drew " + str(len(page.query_selector_all("circle.pt"))) + " points of " + str(total))
-                if len(page.query_selector_all("circle.wl")) != len(watchlist):
-                    sys.exit("capture: the chart marks " + str(len(page.query_selector_all("circle.wl"))) + " watchlist points of " + str(len(watchlist)))
+                if len(page.query_selector_all("#drop option")) != training:
+                    sys.exit("capture: the peer menu lists " + str(len(page.query_selector_all("#drop option"))) + " of " + str(training) + " training rows")
+                if page.inner_text("#b-watch") != f"{len(watchlist)}/{len(watchlist)}":
+                    sys.exit("capture: the watchlist reads " + page.inner_text("#b-watch"))
+                if str(flagged) not in page.inner_text("#holds"):
+                    sys.exit("capture: #holds does not report " + str(flagged) + " identity checks")
+                if len(page.query_selector_all(".rail .proof tr")) != 5:
+                    sys.exit("capture: the proof table has " + str(len(page.query_selector_all(".rail .proof tr"))) + " rows")
+                if len(page.query_selector_all("#side .stress tr")) != 5:
+                    sys.exit("capture: the stress table has " + str(len(page.query_selector_all("#side .stress tr"))) + " rows")
                 if not page.query_selector("#body tr.sel"):
                     sys.exit("capture: no row is selected on the default board")
+                if page.evaluate("() => document.querySelector('.tablecol').scrollWidth > document.querySelector('.tablecol').clientWidth + 1"):
+                    sys.exit("capture: the board table is wider than its column")
                 side = page.inner_text("#side")
-                for needle in ("Thin support", "7-step plan"):
+                for needle in ("Thin support", "7-step plan", "Drop reservoir-protocol", "Reverse chains"):
                     if needle not in side:
                         sys.exit("capture: the side column lacks " + needle)
+                movers = page.inner_text("#movers")
+                for needle in ("In", "Out"):
+                    if needle not in movers:
+                        sys.exit("capture: the movers lack an " + needle + " label")
+                cta = page.query_selector("#side .cta").bounding_box()
+                if cta is None or cta["y"] < 0 or cta["y"] + cta["height"] > 1092:
+                    sys.exit("capture: the plan button sits outside the first screen")
                 rows_in_view = page.evaluate(
                     "() => [...document.querySelectorAll('#body tr')].filter((e) => { const b = e.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }).length")
                 if rows_in_view < 10:
@@ -118,11 +135,11 @@ def main():
                 page.screenshot(path=str(outdir / "1-board.png"))
                 # 2. OnRe: the estimate, the named peer, the trial and all seven steps
                 page.set_viewport_size({"width": 1440, "height": 1140})
-                page.click('button[data-open="onre"]')
+                page.click('#body [data-open="onre"]')
                 page.wait_for_selector("#other .vsteps li", timeout=8000)
                 settle(page)
                 detail = page.inner_text("#other")
-                for needle in (onre_value, "From TVL to cap", "Huma", "Farm economics", "7-step farm plan", "Redemption minimum"):
+                for needle in (onre_value, "From TVL to cap", "Huma", "Farm economics", "7-step farm plan", "Redemption minimum", "Drop one", "Reverse chains", "Break-even pool", "Even a 10% pool falls short."):
                     if needle not in detail:
                         sys.exit("capture: the detail lacks " + needle)
                 steps = page.query_selector_all("#other .vsteps li")
@@ -132,9 +149,15 @@ def main():
                 for box in boxes:
                     if box is None or box["y"] < 0 or box["y"] + box["height"] > 1140:
                         sys.exit("capture: a plan step or the buttons sit outside the screen")
+                clipped = page.evaluate("() => [...document.querySelectorAll('#other .vsteps summary')].filter((e) => e.scrollWidth > e.clientWidth + 1).length")
+                if clipped:
+                    sys.exit("capture: " + str(clipped) + " plan rows overflow their column")
+                past = page.evaluate("() => [...document.querySelectorAll('#other .vsteps li')].filter((li) => [...li.querySelectorAll('.when')].some((w) => w.getBoundingClientRect().right > li.getBoundingClientRect().right + 1)).length")
+                if past:
+                    sys.exit("capture: " + str(past) + " plan rows push their time past the row")
                 page.screenshot(path=str(outdir / "2-detail.png"))
                 # 3. RWA at a 5% pool, switched to the paper view
-                page.set_viewport_size({"width": 1440, "height": 960})
+                page.set_viewport_size({"width": 1440, "height": 1092})
                 page.goto(url)
                 settle(page)
                 page.select_option("#cat", "RWA")
@@ -148,20 +171,22 @@ def main():
                     sys.exit("capture: the pool slider reads " + page.input_value("#pool"))
                 if len(page.query_selector_all("#body tr")) != len(rwa):
                     sys.exit("capture: RWA shows " + str(len(page.query_selector_all("#body tr"))) + " rows of " + str(len(rwa)))
+                if page.evaluate("() => document.querySelector('.tablecol').scrollWidth > document.querySelector('.tablecol').clientWidth + 1"):
+                    sys.exit("capture: the board table is wider than its column")
                 stats = page.locator("#stats b").all_text_contents()
-                if stats[:4] != ["7", "3", "0", "0"]:
+                if stats[:4] != ["7", "3", "0", "1"]:
                     sys.exit("capture: the stats line reads " + str(stats))
                 head = page.inner_text("#head")
                 for needle in ("Half pool", "Low cap", "Net/h"):
                     if needle not in head:
                         sys.exit("capture: the paper table lacks " + needle)
                 side = page.inner_text("#side")
-                for needle in ("Theo Network thUSD", "Vault Street", "170.89", "19.91"):
+                for needle in ("Lofty", "Vault Street", "-$57.63", "$170.89", "-$19.91"):
                     if needle not in side:
                         sys.exit("capture: the side column lacks " + needle)
                 page.screenshot(path=str(outdir / "3-filtered.png"))
                 # 4. the model lab, default group, without opening a fold
-                page.set_viewport_size({"width": 1440, "height": 957})
+                page.set_viewport_size({"width": 1440, "height": 980})
                 page.click(".nav [data-page=model]")
                 page.wait_for_selector("#other .lab", timeout=8000)
                 settle(page)

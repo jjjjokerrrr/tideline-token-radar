@@ -32,20 +32,21 @@ factor("First listed · "+esc(first||"none"),"×"+f4(Math.exp(r.fc)))+
 factor("7D growth","×"+f4(r.g))+factor("Tracked days","×"+f4(r.m))+
 '<tr class=tot><th>Market cap if issued</th><td>'+usd(r.value)+"</td></tr></table>"+
 '<p class=small>Fitted factors are rounded. List order matters. Unseen labels use ×1.</p>')+
-card("Evidence in the snapshot",row("Without the first chain",usd(f.prior)+" · #"+f.prev)+row("Rank band · middle 80%",f.p10+" – "+f.p90)+
-row("Top 10 in 120 refits",(f.top10||0)+"/120")+row("Peer error replay · middle 50%",usd(f.lo)+" – "+usd(f.hi))+
-row("Sector peers",f.peers?f.peers+" · nearest "+Number(f.gap).toFixed(1)+"× TVL":"none",f.peers<3||f.gap>3?"warn":"")+
-(f.impact?row("Largest shift if removed",esc(f.impact.slug)+" · "+usd(f.impact.value)+" #"+f.impact.rank):"")+
-peers(r)+'<button class=cta data-page=model>Model lab →</button>');
+card("Evidence in the snapshot",row("Without the first chain",usd(f.prior)+" · #"+f.prev)+
+row("Reverse chains",usd(f.revValue)+" · #"+f.revRank)+row("Rank band · middle 80% of 120 refits",f.p10+" – "+f.p90+" · top 10 "+f.top10+"/120")+
+row("Drop one · rank span",f.minRank+" – "+f.maxRank+" · holds "+f.holds+"/"+Object.keys(T.rp.omit).length+" in top 10")+
+row("Peer error replay · middle 50%",usd(f.lo)+" – "+usd(f.hi))+row("Sector peers",f.peers?f.peers+" · nearest "+Number(f.gap).toFixed(1)+"× TVL":"none",f.peers<3||f.gap>3?"warn":"")+
+(f.impact?row("Largest shift if removed",esc(f.impact.slug)+" · "+usd(f.impact.value)+" #"+f.impact.rank):"")+peers(r)+'<button class=cta data-page=model>Model lab →</button>');
 const b0=r.bill,u=T.s,sign=n=>n>=0?"pos":"neg";
-const tiles=card("Farm economics",'<p class=small>Simulated in '+esc(s.trial.unit)+" · pool "+u.pool+"% · eligible "+u.eligible+"%.</p>"+
-(b0.blocked?row("Cost",cash(b0.cost))+row("Paused",esc(s.guard||"no unit or proxy off"),"warn")
+const verdict=b0.blocked?"":b0.need>10?"Even a 10% pool falls short.":b0.net<0?"Below break-even.":b0.stress<0?"Fails at half pool.":r.lowNet<0?"Half covers, low cap fails.":"Both stress tests cover.";
+const tiles=card("Farm economics",'<p class=small>Simulated in '+esc(s.trial.unit)+" · pool "+u.pool+"% · eligible "+u.eligible+"%. "+(verdict?"<b class="+sign(Math.min(b0.stress,r.lowNet))+">"+verdict+"</b>":"")+"</p>"+
+(b0.blocked?row("Cost",cash(b0.cost))+row("Paused",esc(s.guard||b0.blocked),"warn")
 :'<div class=vtiles>'+[["Share",pct(b0.share)],["Gross",cash(b0.gross)],["Net",cash(b0.net),sign(b0.net)],
-["Need %",b0.need.toFixed(2)+"%"],["Hours",b0.hours.toFixed(2)],["Time cost",cash(b0.hours*u.hour)],
+["Break-even pool",b0.need.toFixed(2)+"%"],["Hours",b0.hours.toFixed(2)],["Time cost",cash(b0.hours*u.hour)],
 ["Carry",cash(u.capital*30*u.apr/36500)],["Fee",cash(u.fee)],["Cost",cash(b0.cost)],
 ["Zero reward",cash(b0.noReward),"neg"],["Half pool",cash(b0.stress),sign(b0.stress)],
 ["Low cap",cash(r.lowNet),sign(r.lowNet)]].map(t=>'<div class=vtile><small>'+t[0]+'</small><b class="'+(t[2]||"")+'">'+t[1]+"</b></div>").join("")+"</div>")+
-'<p class=small>Share = capital / (capital + eligible TVL). Gross = cap × pool × share. Rewards are hypothetical.</p>');
+'<p class=small>Share = capital / (capital + eligible TVL). Gross = cap × pool × share. 30-day carry. Paper only.</p>');
 const plan=paperSteps(r,T.s),done=((T.done??={})[r.slug]??=[]);
 const steps=card('', '<h2>7-step farm plan <span id=v-progress></span></h2><p class=small>'+r.farm_steps.reduce((n,x)=>n+x.minutes,0)+' minutes · $0 paid · steps 5 and 6 are simulated · any stop ends the route.</p><ol class=vsteps>'+
 r.farm_steps.map((st,i)=>{const q=plan[i]||{},ops=st.paper_ops||0;

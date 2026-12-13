@@ -188,7 +188,7 @@ const CLASS: Record<Family, ClassSpec> = {
   rwa: {
     metric: "reserve value",
     path: "Read issuer docs: backing, custodian, redemption.",
-    sim: (c) => `Paper walk: ${c.cap} held ${c.days} days against the latest attestation, opening ${c.openOps} simulated transactions; log the redemption minimum, who may redeem and its window.`,
+    sim: (c) => `Paper walk: ${c.cap} using a documented NAV per unit if eligible, held ${c.days} days against the latest attestation, opening ${c.openOps} simulated transactions; log the redemption minimum, who may redeem and its window.`,
     ledger: "Log balance, attestation date and redemption window.",
     post: "Confirm the redemption window and the latest attestation are current",
     daily_log: false, extra_docs: true,
@@ -406,7 +406,7 @@ export function buildFarmSteps(row: Row): FarmStep[] {
         stop: "Stop if that peer cannot be checked.",
         text: (n === 1 ? "Only peer " : "Nearest of " + n + ": ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio + " mcap/TVL" : " re-read") + "; verify it on the record.",
         day: "same day",
-        brief: (n === 1 ? "Check " : "Nearest of " + n + ": check ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio : ""),
+        brief: (n === 1 ? "Check " : "Nearest of " + n + ": check ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio + " cap/TVL" : ""),
         stopBrief: "Peer cannot be checked",
       });
   d.push({
@@ -420,7 +420,7 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     stop: "Stop: " + ck.exit + ".",
     text: c.path + " " + ck.prove + " Log " + ck.rec + " for " + row.name + ".",
     day: "same day",
-    brief: row.name + " · " + ck.rec,
+    brief: "Log " + row.name + " · " + ck.rec,
     stopBrief: ck.exit,
   });
   const fam = familyOf(row);
@@ -448,15 +448,15 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     text: "If issued: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + ". After confirming the official contract and eligibility, multiply unlocked units by the bid and subtract the cost once; fees are already inside " + total + ".",
     day: "If issued",
     brief: "If issued: address, who qualifies; unlocked units × bid vs " + total,
-    live: "If issued, verify contract & eligibility. Unlocked units × bid vs {COST}",
+    live: "If issued: " + c.post.replace(/\.$/, "") + ". Verify contract & eligibility. Unlocked units × bid − {COST}.",
     stopBrief: "Unverified address, terms or fee",
   });
-  if (guard) d[0].text = "Verify first: " + row.name + " (" + chain + ") carries a review flag. " + guard + " Stop if a record names another asset. " + d[0].text;
+  if (guard) d[0].text = "Verify first. " + hint(row) + " " + d[0].text;
   if (row.refit.sibling_check) d[1].text = d[1].text.replace(/\.$/, "") + ". Check " + row.refit.sibling_check.matched.join(", ") + ": same first word, marked; not proof of one asset.";
   const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
   const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
   const feeAt = (i: number) => (ops[i] === 0 ? 0 : Math.round((cents((f.extra_fee_usd * (ops.slice(0, i + 1).reduce((a2, b2) => a2 + b2, 0))) / tx) - cents((f.extra_fee_usd * (ops.slice(0, i).reduce((a2, b2) => a2 + b2, 0))) / tx)) * 100) / 100);
-  if (guard) { d[0].brief = "Verify ownership of " + row.name + " before reading"; d[0].stopBrief = "Ownership unconfirmed"; d[0].live = d[0].brief; d[0].stopLive = d[0].stopBrief; }
+  if (guard) { d[0].brief = "Verify issuer and parent for " + row.name; d[0].stopBrief = "Issuer or asset unclear"; d[0].live = d[0].brief; d[0].stopLive = d[0].stopBrief; }
   return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i], day: x.day, paper_ops: ops[i], paper_fee_usd: feeAt(i), brief: x.brief, stopBrief: x.stopBrief, live: x.live ?? x.brief, stopLive: x.stopLive ?? x.stopBrief }));
 }
 export function boardLine(s: FarmStep): string {
@@ -484,7 +484,7 @@ lending: "Size a supply only, with no borrow",
 dex: "Quote one equal notional on both routes",
 vault: "Book assets, fee and queue slot",
 yield: "Match each receipt to one underlying",
-rwa: "Take the NAV, book subscription units",
+rwa: "If eligible, divide paper capital by published NAV per unit",
 derivatives: "Book the fill at the published mark",
 stable: "Compare reserve with issued supply",
 chain: "Read the fee token and the validator set",
@@ -535,7 +535,7 @@ lending: "D7 re-check the supply cap. D30 read the withdrawable amount",
 dex: "D7 re-quote both routes. D30 exit {PART} and log the spread",
 vault: "D7 re-read fee and queue. D30 exit {PART} and log queue days",
 yield: "D7 re-match receipts. D30 exit {PART} and log the credited unit",
-rwa: "D7 find the holder record date. D30 redeem {PART} and log days to cash",
+rwa: "D7 check holder cut-off. D30 test a {PART} redemption and log days to cash",
 derivatives: "D7 re-check margin and mark. D30 close {PART} at the mark",
 stable: "D7 re-read the attestation. D30 redeem {PART} and log settlement days",
 chain: "D7 re-read the validator set. D30 log any validator change",
@@ -566,7 +566,7 @@ lending: { obj: "collateral factors, liquidation threshold and oracle per asset"
 dex: { obj: "a bounded quote at a stated notional on each route", rec: "quoted depth and impact in %, at one size", exit: "the quote cannot be bound to one size", tx: 6, unit: "quoted liquidity" , prove: "Quote one stated size per route; log the quoted band and slippage in % at that size, then the fill." },
 vault: { obj: "each vault's assets, fee and withdrawal queue", rec: "assets, fee in % and queue length, per read", exit: "the fee or the queue is no longer published", tx: 4, unit: "vault assets" , prove: "Log assets, fee and queue length; enter the paper record at the queue slot the terms state." },
 yield: { obj: "the receipt token and what the staking route credits", rec: "receipt underlyings and the credited unit, per read", exit: "a receipt cannot be matched to one underlying", tx: 5, unit: "staked balance" , prove: "Match each receipt to its underlying; log the credited unit before booking any paper balance." },
-rwa: { obj: "the reserve documents and the redemption route they name", rec: "reserve figure, unit and the redemption window", exit: "the reserve document is withdrawn", tx: 3, unit: "reserve value" , prove: "Check the paper capital against the minimum redemption; log the redemption window and its close date." },
+rwa: { obj: "the latest reserve proof, NAV per unit and the minimum redemption", rec: "reserve proof date, NAV per unit and redemption minimum", exit: "reserve proof or NAV is missing", tx: 3, unit: "reserve value" , prove: "Compare a quarter of the paper capital with the redemption minimum. Record the window and closing date. Stop if NAV is unavailable." },
 derivatives: { obj: "the margin rule, mark source and settlement window", rec: "initial margin in % and the mark source", exit: "settlement terms are not stated", tx: 5, unit: "open interest" , prove: "Log initial margin, the mark source and the settlement window; book the paper fill at the mark." },
 stable: { obj: "reserve attestation, issuer list and redemption terms", rec: "reserve figure and who may redeem", exit: "attestation is stale or unsigned", tx: 3, unit: "reserve value" , prove: "Compare the reserve figure with issued supply; log who may redeem and the stated settlement time." },
 chain: { obj: "the fee token, its supply page and the validator set", rec: "fee token symbol, supply and validator count", exit: "the fee token is not the native unit", tx: 4, unit: "fee token supply" , prove: "Log the fee token, its supply page and the validator count; note whether the fee unit is native." },
@@ -589,18 +589,36 @@ function siblingNote(row: Row): string {
   if (!s) return "";
   return "Another row, " + s.matched.join(", ") + ", shares the first word '" + s.word + "' and carries a marker (" + s.via.join("; ") + "); review whether they are the same product. This is not proof of one asset.";
 }
+const VER_TAIL = /\s(v\d+(\.\d+)?|\d+\.\d+)$/i;
+// Short prompts for the first step: which line of the record to check, and no claim about what it means.
+function hint(row: Row): string {
+  const cat = (row.category ?? "").toLowerCase(), name = (row.name ?? "").toLowerCase(), size = row.raw.tvl_usd >= row.floor_usd;
+  const cues: string[] = [];
+  if (row.refit.has_token_marker === true) cues.push("a token already on record");
+  if (size && !row.on_watchlist) cues.push("off-list at size");
+  if (VER_TAIL.test(row.name)) cues.push("the product version");
+  if (/^chain$|(^|\s)chain$/.test(cat)) cues.push("a native chain token");
+  if (/stable|usd/.test(cat) || /wrapper/.test(name)) cues.push("the claim behind the wrapper");
+  if (/staking pool|restaking/.test(cat)) cues.push("the receipt of staking");
+  if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) cues.push("the backing of the BTC line");
+  if (row.refit.family_has_marker === true) cues.push("the marked version of this family");
+  if (row.refit.sibling_check) cues.push("the marked sibling " + row.refit.sibling_check.matched.join(", "));
+  return cues.length ? "Check " + cues.join(", ") + ", then the issuer, accounts that receive units and the stated terms. Stop on mismatch." : "";
+}
 function guardOf(row: Row): string {
   const cat = (row.category ?? "").toLowerCase(), name = (row.name ?? "").toLowerCase();
-  const own = row.refit.has_token_marker === true, fam = row.refit.family_has_marker === true;
-  const sib = siblingNote(row);
-  const add = (t: string) => (sib ? t + " " + sib : t);
-  if (own) return "The snapshot already records a token marker for this row; confirm which asset it belongs to before any other reading.";
-  if (/^chain$|(^|\s)chain$/.test(cat)) return add("This row is a chain: it may already have a native fee token outside the record; confirm ownership before any other reading.");
-  if (/stable|usd/.test(cat) || /wrapper/.test(name)) return add("This is a stablecoin or wrapper-shaped record: the unit may be a claim on another asset; confirm which asset is being read.");
-  if (/staking pool|restaking/.test(cat)) return add("This is a staking or restaking route: a receipt may stand for an asset already marked elsewhere; trace the receipt first.");
-  if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) return add("This row is BTC-related and may be a derivative of an asset already recorded; check the backing before any other reading.");
-  if (fam) return add("Another version of this family already carries a token marker; this unmarked row may be a duplicate view; recheck ownership first.");
-  return sib;
+  const own = row.refit.has_token_marker === true, fam = row.refit.family_has_marker === true, sib = siblingNote(row);
+  // The first reason that fits, then any marked sibling the snapshot already names.
+  const off = !row.on_watchlist && row.raw.tvl_usd >= row.floor_usd ? "Off-list at or above the TVL floor. Parent data is absent. Confirm issuer and parent before counting a separate asset." : "";
+  const edition = VER_TAIL.test(row.name) ? "Version suffix. Check whether earlier releases share one asset." : "";
+  const say = (t: string) => [t,sib,off,edition].filter(Boolean).join(" ");
+  if (own) return say("The snapshot already records a token marker for this row; confirm which asset it belongs to before any other reading.");
+  if (/^chain$|(^|\s)chain$/.test(cat)) return say("This row is a chain: it may already have a native fee token outside the record; confirm ownership before any other reading.");
+  if (/stable|usd/.test(cat) || /wrapper/.test(name)) return say("This is a stablecoin or wrapper-shaped record: the unit may be a claim on another asset; confirm which asset is being read.");
+  if (/staking pool|restaking/.test(cat)) return say("This is a staking or restaking route: a receipt may stand for an asset already marked elsewhere; trace the receipt first.");
+  if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) return say("This row is BTC-related and may be a derivative of an asset already recorded; check the backing before any other reading.");
+  if (fam) return say("Another version of this family already carries a token marker; this unmarked row may be a duplicate view; recheck ownership first.");
+  return say("");
 }
 
 export function buildScenario(row: Row): Scenario {

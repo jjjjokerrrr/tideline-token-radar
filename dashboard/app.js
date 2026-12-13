@@ -62,29 +62,60 @@ draw();
 if(!keepScroll)resetTop();
 }
 Object.assign(T,{render});
+function firstDraw(){
+if(T.banner)return;
+const sn=T.D.snapshot,proto=sn.protocols,rows=T.rows,rp=T.rp,om=rp.omit;
+const marked=proto.filter(p=>p.gecko_id!=null||p.symbol!=null).length,usable=proto.filter(p=>p.mcap_usd>0).length;
+const aside=proto.length-rows.length-marked,wl=rows.filter(r=>r.on_watchlist).length,idn=rows.filter(r=>r.scenario.guard).length;
+const kinds={};for(const x of T.D.excluded)kinds[x.kind]=(kinds[x.kind]||0)+1;
+const order=["derivative","bridge","wrapped","version"],detail=order.filter(k=>kinds[k]).map(k=>kinds[k]+" "+k).join(" · ");
+const off=rows.filter(r=>!r.on_watchlist&&r.raw.tvl_usd>=r.floor_usd).length,floor="$"+short(sn.floor_usd).replace(".00","");
+const pct=n=>` style="width:${(100*n/proto.length).toFixed(2)}%"`;
+const names={category:"Sector",family:"Family",dated:"Earlier only",first:"First chain"};
+const proof=Object.keys(names).map(k=>{const s=rp.tests[k],tv=s.tvl.median,rf=s.full.median;
+return `<tr><td>${names[k]}<td>${tv.toFixed(2)}×<td class="${rf<=tv?"pos":"neg"}">${rf.toFixed(2)}×<td>${s.full.within3x}/${s.full.n}</tr>`;}).join("");
+const exits={};for(const k of Object.keys(om))exits[k]=rows.filter(r=>r.fit.rank<=10&&om[k][r.slug].rank>10).length;
+const list=Object.keys(exits).sort((x,y)=>exits[y]-exits[x]||(x<y?-1:1));
+T.drop=T.drop??list[0];
+const opts=list.map(d=>`<option value="${esc(d)}">${esc(d)} · ${exits[d]} exit${exits[d]===1?"":"s"}</option>`).join("");
+$("#banner").innerHTML=`<div class=headline><h1>Token launch radar</h1><p>Market cap if issued · A missing marker can hide a live token.</p></div>
+<div class=rail><section class=coverage><h3>${proto.length} records <button class=link data-page=records>All records →</button></h3>
+<div class=stack><i class=ranked${pct(rows.length)}></i><i class=marked${pct(marked)}></i><i class=aside${pct(aside)}></i></div>
+<p class=small>${rows.length} ranked · <b id=b-watch>${wl}/${sn.watchlist.length}</b> watchlist + ${rows.length-wl} more<br>
+${marked} marked by symbol / Gecko ID · ${usable} priced<br>${aside} set aside · ${detail}${off?`<br>${off} off-list at ≥ ${floor} TVL`:""}</p>
+<button class=link id=holds>${idn} need an identity check →</button></section>
+<section><h3>Median miss · held out <button class=link data-page=model>Model lab →</button></h3><table class=proof><tr><th>Held out<th>TVL<th>Radar<th>≤3×</tr>${proof}</table></section>
+<section><h3>Remove one training peer</h3><select id=drop aria-label="Peer to remove">${opts}</select><div id=movers></div><p class="small" id=steady></p></section></div>`;
+$("#drop").value=T.drop;
+$("#drop").onchange=e=>{T.drop=e.target.value;movers();paintSide();};
+$("#holds").onclick=()=>{const s=$("#action");s.value="Verify ID";s.dispatchEvent(new Event("input"));};
+T.banner=1;movers();
+}
+function movers(){
+const om=T.rp.omit,exp=om[T.drop];
+const all=T.rows.map(({name,slug:z,fit:f})=>({name,z,a:f.rank,b:exp[z].rank})).filter(m=>m.a!==m.b).sort((x,y)=>Math.abs(y.a-y.b)-Math.abs(x.a-x.b));
+const cross=all.filter((m)=>(m.a<=10)!==(m.b<=10));
+const rows=cross.length?cross.slice(0,4):all.slice(0,2);
+$("#movers").innerHTML=rows.length?rows.map((m)=>{const tag=m.b<=10&&m.a>10?["pos","In"]:m.a<=10&&m.b>10?["neg","Out"]:["","Move"];
+return `<div class="mover"><span class="${tag[0]}">${tag[1]}</span><button class=link data-open="${esc(m.z)}">${esc(m.name)}</button><b>#${m.a} → #${m.b}</b></div>`;}).join(""):"<p class=small>No rank changes.</p>";
+const n=Object.keys(om).length,keep=T.rows.filter(r=>r.fit.holds===n).length;
+$("#steady").textContent=`${keep} stay in the top 10 across all ${n} removals · snapshot`;
+}
 const srt=(k,label)=>'<th'+(k===key?' aria-sort="'+(dir>0?"ascending":"descending")+'"':"")+"><button data-sort="+k+">"+label+"</button></th>";
 function draw(){
 const {econ,rows:trows,list,slug,s}=T;
-const sn=T.D.snapshot,marked=sn.protocols.filter(q=>q.gecko_id!=null||q.symbol!=null).length;
-const wl=trows.filter(r=>r.on_watchlist).length,aside=(T.D.excluded??[]).length-marked;
-if(!T.banner){
-const totals=[[trows.length,"Ranked"],[wl+"/"+(sn.watchlist??[]).length,"Watchlist"],[marked,"Marked"],[aside,"Set aside"]];
-$("#banner").innerHTML='<div><h1>Token launch radar</h1><p>Cap if issued. A missing symbol and Gecko ID can hide a live token.</p></div>'+
-'<div class=totals>'+totals.map(([v,l])=>`<div><b${l==="Watchlist"?" id=b-watch":""}>${v}</b><small>${l}</small></div>`).join("")+"</div>"+
-"<p class=note><span>"+sn.protocols.length+" records · "+(trows.length-wl)+' beyond the watchlist</span> <button class=tog data-page=records>Check all records →</button></p>';
-T.banner=1;
-}
+firstDraw();
 const max=Math.max(1,...trows.map(r=>r.value||0));
 
 const money=(v,off)=>'<td class="r num '+(off?"":v>=0?"pos":"neg")+'">'+(off?"—":cash(v))+"</td>";
 const amt=v=>'<td class="r amt" title="'+esc(usd(v))+'">$'+short(v)+'<i style="width:'+Math.min(100,Math.round((v||0)/max*100))+'%"></i></td>';
 const tvl=v=>'<td class="r" title="'+esc(usd(v))+'">$'+short(v)+"</td>";
-const rest=econ?[["need","Need %"],["stress","Half pool"],["lowNet","Low cap"],["netHour","Net/h"],["net","Net $"],["tag","Result"]]:[["t","TVL"],["chg","7D"],["days","Days"],["value","Implied cap"],["peers","Peers"],["top10","Top 10 / 120"]];
+const rest=econ?[["need","Break-even %"],["stress","Half pool"],["lowNet","Low cap"],["netHour","Net/h"],["net","Net $"],["tag","Result"]]:[["t","TVL"],["chg","7D"],["days","Days"],["value","Implied cap"],["peers","Peers"],["top10","Top 10 / "+T.rp.reps+""]];
 $("#head").innerHTML="<tr>"+[srt("pos","#"),srt("name","Protocol"),...rest.map(([k,l])=>srt(k,l))].join("")+"</tr>";
 const name=r=>{
 const chains=r.chains??[],ch=chains.length>1?chains[0]+" +"+(chains.length-1):chains[0]||"—";
 return '<td class=p><button class=name data-open="'+esc(r.slug)+'">'+esc(r.name)+"</button><small>"+(r.on_watchlist?'<span class=star title="Watchlist">★</span>':"")+
-(r.scenario&&r.scenario.guard?'<span class=flag title="Identity review">!</span>':"")+esc((r.category||"—")+" · "+ch)+"</small></td>";
+(r.scenario&&r.scenario.guard?'<span class=flag title="Identity review">Check ID</span>':"")+esc((r.category||"—")+" · "+ch)+"</small></td>";
 };
 const rate=c=>c==null?"—":(c>0?"+":"")+c.toFixed(2)+"%";
 $("#body").innerHTML=list.map(r=>{
@@ -92,7 +123,7 @@ const b=r.bill??{},off=econ&&!!b.blocked,c=r.raw.change_7d;
 const cells=econ
 ?'<td class="r num">'+(off?"—":b.need.toFixed(2)+"%")+"</td>"+money(b.stress,off)+money(r.lowNet,off)+money(b.netHour,off)+money(b.net,off)+"<td class=r>"+tag(r)+"</td>"
 :tvl(r.t)+'<td class="r num '+(c==null?"":c>=0?"pos":"neg")+'">'+rate(c)+"</td>"+'<td class="r">'+(r.age.status==="known"?Math.round(r.age.days)+"d":"—")+"</td>"+amt(r.value)+
-'<td class="r'+(r.peers<3?" thin":"")+'">'+r.peers+'</td><td class="r" title="'+esc(r.p10+" – "+r.p90)+'">'+(r.top10||0)+"/120</td>";
+'<td class="r'+(r.peers<3?" thin":"")+'">'+r.peers+'</td><td class="r" title="'+esc(r.p10+" – "+r.p90)+'">'+(r.top10||0)+"/"+T.rp.reps+"</td>";
 return '<tr data-slug="'+esc(r.slug)+'"'+(r.slug===slug?' class="sel"':"")+'><td class=n>'+r.pos+"</td>"+name(r)+cells+"</tr>";
 }).join("");
 $("#values").setAttribute("aria-pressed",String(!econ));
@@ -103,7 +134,7 @@ $("#count").textContent="Showing "+list.length+" of "+trows.length;
 if(econ){
 const ok=list.filter(r=>r.bill&&!r.bill.blocked),n=f=>ok.filter(f).length;
 $("#stats").innerHTML=[["cover",r=>r.bill.net>=0],["Half pool",r=>r.bill.stress>=0],["Low cap",r=>r.lowNet>=0]].map(([l,f])=>"<span><b>"+n(f)+"</b> "+l+"</span>").join("")+"<span><b>"+(list.length-ok.length)+"</b> Paused</span>";
-}else $("#stats").innerHTML="7D TVL change · Days tracked · ★ Watchlist · ! Check ID";
+}else $("#stats").innerHTML="7D TVL change · Days tracked · ★ Watchlist · Top 10 in refits";
 $("#empty").hidden=list.length>0;
 $("#up").hidden=false;
 paintSide();
@@ -112,41 +143,33 @@ function paintSide(){
 const box=$("#side");
 if(!T.list.length){box.innerHTML="";return;}
 if(T.econ)return farmSide(box);
-const r=T.list.find(x=>x.slug===T.slug)||T.list[0],f=r.fit||{};
-const dec=v=>Math.log10(Math.max(1,v));
-const xlo=Math.floor(Math.min(...T.rows.map(x=>dec(x.t)))),xhi=Math.ceil(Math.max(...T.rows.map(x=>dec(x.t))));
-const ylo=Math.floor(Math.min(...T.rows.map(x=>dec(x.value)))),yhi=Math.ceil(Math.max(...T.rows.map(x=>dec(x.value))));
-const xs=xhi>xlo?xhi-xlo:1,ys=yhi>ylo?yhi-ylo:1;
-const X=v=>46+(dec(v)-xlo)/xs*294,Y=v=>147-(dec(v)-ylo)/ys*135;
-const tick=e=>"$"+short(10**e).replace(/\.00/,"");
-const grid=[],axis=[];
-for(let e=xlo;e<=xhi;e++){const gx=X(10**e).toFixed(1);grid.push("M"+gx+" 12V147");axis.push('<text x="'+gx+'" y="167" text-anchor="middle">'+tick(e)+"</text>");}
-for(let e=ylo;e<=yhi;e++){const gy=Y(10**e).toFixed(1);grid.push("M46 "+gy+"H340");axis.push('<text x="40" y="'+gy+'" text-anchor="end" dy="4">'+tick(e)+"</text>");}
-const dot=x=>{const sel=x.slug===r.slug;
-return'<circle class="pt'+(x.on_watchlist?" wl":"")+(sel?" sel":"")+'" cx="'+X(x.t).toFixed(1)+'" cy="'+Y(x.value).toFixed(1)+'" r="'+(sel?5:3)+'" data-open="'+esc(x.slug)+'"><title>'+esc(x.name+" · $"+short(x.value))+"</title></circle>";};
-const risk=r.scenario&&r.scenario.guard?esc(r.scenario.guard):!f.peers?"No sector peer":f.peers+" sector peer"+(f.peers===1?"":"s")+" · nearest "+Number(f.gap).toFixed(1)+"× TVL"+(f.peers<3||f.gap>3?" · Thin support":"");
-box.innerHTML='<div class="panel"><p class="eyebrow">SELECTED · #'+r.pos+" · "+(r.on_watchlist?"Watchlist":"Extended")+'</p><h2>'+esc(r.name)+'</h2><p class="big">$'+short(r.value)+"<small>Market cap if issued</small></p>"+
-'<svg class="plot" viewBox="0 0 368 174" role="img" aria-label="Implied cap against TVL"><path class="g" d="'+grid.join("")+'"/>'+axis.join("")+
-'<path class="cross" d="M46 '+Y(r.value).toFixed(1)+"H340M"+X(r.t).toFixed(1)+' 12V147"/>'+T.list.filter(x=>x.slug!==r.slug).map(dot).join("")+dot(r)+"</svg>"+
-'<p class="small">Cap vs TVL · log USD · <b class="dot">●</b> Watchlist <b class="dot">●</b> Extended</p>'+
-'<dl><dt>Peer error replay · middle 50%</dt><dd>$'+short(f.lo)+" – $"+short(f.hi)+'</dd><dt>Rank · middle 80%</dt><dd>'+f.p10+" – "+f.p90+'</dd><dt>Without first chain</dt><dd>$'+short(f.prior)+" · #"+f.prev+'</dd><dt>Evidence</dt><dd class="'+(r.peers<3||r.gap>3?"risk":"")+'">'+risk+'</dd></dl><p class="small">Diagnostics use the original snapshot.</p>'+
-'<button class="cta" data-open="'+esc(r.slug)+'">7-step plan · '+r.scenario.assumptions.study_minutes+" min →</button></div>";
+const r=T.list.find(x=>x.slug===T.slug)||T.list[0],f=r.fit||{},om=T.rp?.omit?.[T.drop]?.[r.slug]??{};
+const tests=[["Snapshot",f.value,f.rank],["Drop "+T.drop,om.value,om.rank],["No first chain",f.prior,f.prev],["Reverse chains",f.revValue,f.revRank]];
+const top=Math.max(1,...tests.map(t=>t[1]||0)),head="<tr><th>Snapshot tests<th>Cap<th>Rank</tr>";
+const rows=tests.map(([n,v,k])=>`<tr><th>${esc(n)}<td>${v?"$"+short(v):"—"}<i style="width:${(100*(v||0)/top).toFixed(1)}%"></i><td>${k?"#"+k:"—"}</tr>`).join("");
+const risk=r.scenario?.guard?`<p class=risk>Check ID · ${esc(r.scenario.guard)} Farm test paused.</p>`:"",
+peer=f.peers?`${f.peers} sector peer${f.peers===1?"":"s"} · nearest ${Number(f.gap).toFixed(1)}× TVL${f.peers<3||f.gap>3?" · Thin support":""}`:"No sector peer";
+box.innerHTML=`<div class="panel"><p class=eyebrow>SELECTED · #${r.pos} · ${r.on_watchlist?"Watchlist":"Extended"}</p><h2>${esc(r.name)}</h2><p class="big">$${short(r.value)}<small>Market cap if issued</small></p>`+
+`<table class="compare stress">${head}${rows}</table><p class=small>Snapshot values only.</p>`+
+`<dl><dt>Rank across removals</dt><dd>${f.minRank||f.rank}–${f.maxRank||f.rank} · holds ${f.holds??0}/${Object.keys(T.rp?.omit??{}).length} top 10</dd>`+
+`<dt>Peer error · middle 50%</dt><dd>$${short(f.lo)} – $${short(f.hi)}</dd><dt>Rank · middle 80% of refits</dt><dd>${f.p10} – ${f.p90}</dd></dl>`+
+`<p class=small>${esc(peer)}</p>${risk}<button class=cta data-open="${esc(r.slug)}">7-step plan · ${r.scenario.assumptions.study_minutes} min →</button></div>`;
 }
 function farmSide(box){
 const ok=T.list.filter(x=>x.bill&&!x.bill.blocked);
 const pick=f=>ok.reduce((a,x)=>(!a||f(x)>f(a)||(f(x)===f(a)&&x.pos<a.pos)?x:a),null);
 const big=pick(x=>x.value),fast=pick(x=>x.bill.netHour);
 const rows=!big?[]:big===fast?[big]:[big,fast];
-const role=x=>(rows.length===1?"Both":x===big?"Top cap":"Best net/h");
+const role=x=>(rows.length===1?"Both":x===big?"Top active cap":"Best net/h");
 const money=v=>(v==null||!Number.isFinite(v)?"—":'<span class="'+(v>=0?"pos":"neg")+'">'+cash(v)+"</span>");
 const lines=[["Implied cap",x=>"$"+short(x.value)],["Minutes",x=>x.scenario.assumptions.study_minutes],["Cost",x=>cash(x.bill.cost)],
 ["Net at pool",x=>money(x.bill.net)],["Half pool",x=>money(x.bill.stress)],["Low cap",x=>money(x.lowNet)],["Zero reward",x=>money(x.bill.noReward)],
-["Net / h",x=>money(x.bill.netHour)],["Refits covering",x=>x.bill.cover+"/120"]];
+["Net / h",x=>money(x.bill.netHour)],["Refits covering",x=>x.bill.cover+"/"+T.rp.reps]];
 box.innerHTML='<div class="panel"><p class="eyebrow">PAPER TEST · 30 DAYS</p><h2>'+(rows.length?"Value vs time":"All paused")+"</h2>"+
-(rows.length?'<table class="compare"><tr><th></th>'+rows.map(x=>'<th><button data-open="'+esc(x.slug)+'">'+esc(x.name)+'</button><small>#'+x.pos+" · "+role(x)+"</small></th>").join("")+"</tr>"+
+(rows.length?'<table class="compare"><tr><th>'+rows.map(x=>'<th><button data-open="'+esc(x.slug)+'">'+esc(x.name)+'</button><small>#'+x.pos+" · "+role(x)+"</small></th>").join("")+"</tr>"+
 lines.map(l=>"<tr><th>"+l[0]+"</th>"+rows.map(x=>"<td>"+l[1](x)+"</td>").join("")+"</tr>").join("")+"</table>"
 :'<p class="small">Change the filters to find a costable route.</p>')+
-'<p class="small">Cost = hours × '+cash(T.s.hour)+" + 30 days at "+T.s.apr+"% APR + "+cash(T.s.fee)+' fees.</p><p class="small">Low cap uses Q1 of peer replays. Need % is the break-even pool.</p>'+
+'<p class="small">Cost = hours × '+cash(T.s.hour)+" + 30 days at "+T.s.apr+"% APR + "+cash(T.s.fee)+' fees.</p><p class="small">Low cap scales by the snapshot Q1 / cap ratio.</p>'+
 '<p class="small">Assumed pool '+T.s.pool+"% of value · capital $"+short(T.s.capital)+" · eligible "+T.s.eligible+"% · $0 paid. Simulation only.</p></div>";
 }
 function go(page,slug){
@@ -196,15 +219,15 @@ assert(st.length===7&&sum("minutes")===sc.assumptions.study_minutes&&sum("paper_
 return steps;
 };
 const status=()=>{
-const steps=audit(),el=$("#checks"),t=T.rp.tests??{},m=(s,k)=>s?.[k]?s[k].median.toFixed(2)+"×":"—";
+const steps=audit(),el=$("#checks");
 el.className="checks";
-el.innerHTML=`<b>OK</b><span>${T.rows.length} repriced</span><span>${T.rp.train.length} training rows</span><span>${T.rp.reps} refits</span><span>${steps.toLocaleString("en-US")} steps · $0 paid</span>`+
-`<button class="link validation" data-page="model">Median miss · TVL only → Radar · Sector ${m(t.category,"tvl")} → ${m(t.category,"full")} · First chain ${m(t.first,"tvl")} → ${m(t.first,"full")}</button>`;
+el.innerHTML=`<b>OK</b><span>${steps.toLocaleString("en-US")} steps · $0 paid</span><span>${T.rows.length} repriced</span><span>${T.rp.train.length} training rows</span><span>${T.rp.reps} refits</span>`+
+'<button class="link validation" data-page="model">Robust ridge · TVL, 7D change, days tracked, sector &amp; first chain →</button>';
 };
 T.exportRows=()=>T.list.map(r=>{
 const {slug,name,pos,prev,rank,value,prior,fit,bill,lowNet}=r;
 const paper=window.paperSteps(r,T.s);
-return {slug,name,pos,prev,rank,value,prior,fit,bill,lowNet,steps:(r.farm_steps??[]).map(({day,minutes,paper_ops},i)=>({day,minutes,ops:paper_ops,...paper[i]}))};
+return {slug,name,pos,prev,rank,value,prior,fit,bill,lowNet,removed:T.drop,without:T.rp.omit?.[T.drop]?.[slug],steps:(r.farm_steps??[]).map(({day,minutes,paper_ops},i)=>({day,minutes,ops:paper_ops,...paper[i]}))};
 });
 const download=()=>{
 const data={as_of:T.D.summary?.as_of??"",assumptions:T.s,econ:T.econ,filters:FILTER,sort:{key,dir},rows:T.exportRows()};

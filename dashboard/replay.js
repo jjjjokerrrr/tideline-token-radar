@@ -122,18 +122,20 @@ ranked(f,subjects).forEach(({i},j)=>ranks[i].push(j+1));
 return{fits,bands:subjects.map((s,i)=>({slug:s.slug,p10:q(ranks[i],.1),p90:q(ranks[i],.9),median:q(ranks[i],.5),top10:ranks[i].filter(x=>x<=10).length}))};
 }
 function audit(train,subjects,own){
-const best=new Map(),seen=subjects.map(()=>[]);
+const best=new Map(),seen=subjects.map(()=>[]),omit={};
 for(const drop of train){
-const f=fit(train.filter(r=>r.slug!==drop.slug));
+const f=fit(train.filter(r=>r.slug!==drop.slug)),one={};
+omit[drop.slug]=one;
 const factor=drop.mcap/valueOf(f,drop).value;
 ranked(f,subjects).forEach(({i,v,z},j)=>{
+one[z]={value:v,rank:j+1};
 seen[i].push(v*factor);
 const d=abs(log(Math.max(1,v)/Math.max(1,own.get(z))));
 if(d>(best.get(z)?.d??-1))best.set(z,{slug:drop.slug,value:v,rank:j+1,d});
 });
 }
 best.forEach((v,z)=>{const i=subjects.findIndex(s=>s.slug===z);v.lo=Math.round(q(seen[i],.25));v.hi=Math.round(q(seen[i],.75));});
-return best;
+return {best,omit};
 }
 const basisOf=r=>r.scenario?.guard?"identity":r.scenario?.trial?.basis??"unit";
 const subject=(r,t=r.raw.tvl_usd)=>({slug:r.slug,category:r.category,chains:r.chains,first:(r.chains||[])[0]||"",tvl:t,age:r.age.status==="known"?r.age.days:null,change:r.raw.change_7d});
@@ -162,7 +164,7 @@ const gross=r.value*o.pool/100*share,net=gross - cost;
 const need=100*cost/(r.value*share);
 const baseNet=r.value*.01*share - cost,stress=gross/2 - cost;
 let cover=0;
-for(const f of fits.all)if(valueOf(f,subject(r)).value*o.pool/100*share>=cost)cover++;
+for(const f of fits.all)if(valueOf(f,subject(r,r.t)).value*o.pool/100*share>=cost)cover++;
 const verdict=net<0?"Short":stress<0?"Fragile":"Holds";
 r.bill={cost,hours,share,gross,net,need,cover,netHour:net/hours,baseNet,stress,noReward:-cost,tag:verdict,blocked:""};
 });
@@ -202,15 +204,12 @@ return out;
 const by=fn=>group(fn).map(v=>[pop.filter(r=>fn(r)===v),train.filter(r=>fn(r)!==v)]);
 const category=runFolds(by(r=>r.category));
 const first=runFolds(by(r=>r.first));
-const foldOf=new Map(((node.family?.rows)??[]).map(n=>[n.slug,n.fold]));
-if(foldOf.size!==pop.length)push(errs,"family folds "+foldOf.size+" of "+pop.length);
-if((node.family?.rows??[]).length!==pop.length)push(errs,"family rows "+(node.family?.rows??[]).length+" of "+pop.length);
-for(const r of pop){const f=foldOf.get(r.slug);if(!Number.isInteger(f)||f<0||f>4)push(errs,"family fold "+r.slug);}
-for(let f=0;f<5;f++)if(![...foldOf.values()].includes(f))push(errs,"family fold empty "+f);
-const family=runFolds([...new Set(foldOf.values())].filter(f=>Number.isInteger(f)).sort((x,y)=>x-y).map(f=>{
-const sl=new Set([...foldOf].filter(([,v])=>v===f).map(([k])=>k));
-return [pop.filter(r=>sl.has(r.slug)),train.filter(r=>!sl.has(r.slug))];
-}));
+// The bucket numbers come from the exported SHA-256 splits. The page checks the groups and refits itself.
+const raw=node.family?.rows??[],foldOf=new Map(raw.map(n=>[n.slug,n.fold])),bucket=r=>foldOf.get(r.slug);
+const fams=new Map(pop.map(r=>[fam(r.slug),bucket(r)]));
+if(raw.length!==pop.length||foldOf.size!==pop.length||group(bucket).join()!=="0,1,2,3,4"||pop.some(r=>!Number.isInteger(bucket(r))))push(errs,"family folds");
+for(const [k,v] of fams)if(pop.some(r=>fam(r.slug)===k&&bucket(r)!==v))push(errs,"family split "+k);
+const family=runFolds(by(bucket));
 if(!blocks.length)push(errs,"no dated blocks");
 const dated=runFolds(blocks.map(bl=>{
 const held=pop.filter(r=>{const d=dateOf(r);return d!=null&&d>=bl.start&&(bl.end==null||d<bl.end);});
@@ -234,16 +233,20 @@ function replayRadar(D){
 const errs=[],{snapshot:snap,refit:meta={},rows}=D;
 if(!snap||!Array.isArray(snap.protocols))return{ok:false,errors:["no snapshot"]};
 const at=snap.as_of||D.as_of||"";
-const pop=population(library(snap));
+const lib=library(snap),pop=population(lib);
 pop.forEach(r=>{r.age=age(snap.protocols.find(p=>p.slug===r.slug),at);});
-const kept=new Set(symbolRule(library(snap),snap.protocols).kept.map(p=>p.slug));
-const train=pop.filter(r=>kept.has(r.slug)).sort((a,b)=>(a.slug<b.slug?-1:1));
+const kept=new Set(symbolRule(lib,snap.protocols).kept.map(p=>p.slug));
+const train=pop.filter(r=>kept.has(r.slug));
 if(meta.test_rows!=null&&pop.length!==meta.test_rows)push(errs,"test population "+pop.length+" vs "+meta.test_rows);
 if(meta.training_rows!=null&&train.length!==meta.training_rows)push(errs,"training rows "+train.length+" vs "+meta.training_rows);
 const subjects=rows.map(r=>subject(r));
 const main=fit(train),order=ranked(main,subjects),own=new Map(order.map(({z,v})=>[z,v]));
 const pri=new Map(ranked(fit(train,"prior"),subjects).map(({z,v},j)=>[z,{prior:v,prev:j+1}]));
-const boot=resample(train,subjects),impact=audit(train,subjects,own),by={};
+const boot=resample(train,subjects),{best:impact,omit}=audit(train,subjects,own),by={};
+const lastChain=new Map(snap.protocols.map((p)=>[p.slug,(p.chains||[]).at(-1)||""]));
+const revTrain=train.map((r)=>({...r,first:lastChain.get(r.slug)||""}));
+const revSubjects=subjects.map((s)=>({...s,chains:(s.chains||[]).slice().reverse()}));
+const rev=new Map(ranked(fit(revTrain),revSubjects).map(({z,v},j)=>[z,{revValue:v,revRank:j+1}]));
 order.forEach(({z,v,i},j)=>{
 const s=subjects[i],bands=boot.bands[i],im=impact.get(z)??{},p=pri.get(z)??{},pool=[];
 let near=null,gap=null;
@@ -252,7 +255,9 @@ pool.push(q);
 const d=Math.max(q.tvl/s.tvl,s.tvl/q.tvl);
 if(gap==null||d<gap){gap=d;near=q.slug;}
 }
-by[z]={rank:j+1,value:v,...p,p10:bands?.p10??0,p90:bands?.p90??0,median:bands?.median??0,top10:bands?.top10??0,impact:{slug:im.slug,value:im.value,rank:im.rank},lo:im.lo,hi:im.hi,peers:pool.length,near,gap};
+const ranks=Object.values(omit).map(o=>o[z].rank);
+const rv=rev.get(z);
+by[z]={rank:j+1,value:v,...p,...rv,minRank:Math.min(...ranks),maxRank:Math.max(...ranks),holds:ranks.filter((k)=>k<=10).length,p10:bands.p10,p90:bands.p90,median:bands.median,top10:bands.top10,impact:{slug:im.slug,value:im.value,rank:im.rank},lo:im.lo,hi:im.hi,peers:pool.length,near,gap};
 });
 for(const r of rows){
 const mine=by[r.slug];
@@ -261,7 +266,7 @@ const rb=r.refit?.rank_band??{};
 if(mine.value!==r.implied_value_usd||mine.rank!==r.rank||rb.p10!==mine.p10||rb.p90!==mine.p90||rb.median!==mine.median||rb.top10!==mine.top10||rb.reps!==REPS)push(errs,"rank/value/band "+r.slug);
 }
 const tests=contrast(D,errs,pop,train,snap);
-return{ok:!errs.length,errors:errs,train,by,run:runner(rows,{main,all:boot.fits}),tests,reps:REPS,seed:SEED};
+return{ok:!errs.length,errors:errs,train,by,omit,run:runner(rows,{main,all:boot.fits}),tests,reps:REPS,seed:SEED};
 }
 const money=n=>(Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const fill=(text,map)=>String(text||"").replace(/\{(TVL|RANK|CAP|COST|FLOOR|HALF|PART)\}/g,(m,k)=>map[k]==null?m:map[k]);
