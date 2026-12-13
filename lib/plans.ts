@@ -22,6 +22,9 @@ export interface FarmStep {
   stop: string;
   evidence: "snapshot" | "read-only check" | "conditional";
   phase: "pre-launch" | "paper" | "post-launch";
+  day: string;
+  paper_ops: number;
+  paper_fee_usd: number;
 }
 
 export interface Scenario {
@@ -99,15 +102,16 @@ export function familyOf(row: Row): Family {
   return "general";
 }
 
-interface Draft { text: string; stop: string }
+interface Draft { text: string; stop: string; day: string }
 
 // Step 3 and step 6 per class: what to read before any token exists, and what
 // to verify after one. Each names the record to keep, never a claimed mechanic:
 // a balance-day rule is used only if the project's own terms state one.
+interface SimCtx { cap: string; capNum: number; days: number; cash: string; openOps: number; name: string; tvl: number; n: number; }
 interface ClassSpec {
   metric: string;   // the unit a launch would have to name in its docs
   path: string;     // the read-only route a reader would follow
-  sim: (cap: string, days: number, cash: string) => string;
+  sim: (v: SimCtx) => string;
   ledger: string;   // what to log, and against which rule
   post: string;     // what to verify if a token is ever published
   daily_log: boolean;
@@ -121,20 +125,17 @@ interface ClassSpec {
 const CLASS: Record<Family, ClassSpec> = {
   basis: {
     metric: "hedged notional",
-    path: "Read basis terms; describe the hedged leg.",
-    sim: (cap, d, cash) => {
-      var n0 = Number(cap.replace(/[^0-9.]/g, "")), bill = Number(cash.replace(/[^0-9.]/g, ""));
-      var pct = n0 > 0 ? (bill / n0) * 100 : 0;
-      return "Paper: " + cap + ", " + d + " days, bill " + cash + "; needs net funding " + pct.toFixed(3) + "% of capital over the term.";
-    },
+    path: "Read basis terms; name the hedged leg.",
+    sim: (c) => `Paper walk: split ${c.cap} into two legs, ${money(c.capNum / 2)} long the hedged leg and ${money(c.capNum / 2)} short the hedge venue, ${c.days} days, opening ${c.openOps} simulated transactions; log funding both sides and the spread.`,
     ledger: "Ledger: basis, hedge leg, redemption",
+    stop: "Stop if combined funding exceeds the recorded spread",
     post: "Check the hedge venue still publishes a basis and redemptions settle on time",
     daily_log: true, extra_docs: true,
   },
   curator: {
     metric: "vault balances managed",
     path: "Split operator from vault; read assets and exit queue.",
-    sim: (cap, d, cash) => "Paper: " + cap + " as two $750 halves for " + d + " days (" + cash + " cash); record each vault's share.",
+    sim: (c) => `Paper walk: assume two named vaults, split ${c.cap} into ${money(c.capNum / 2)} each for ${c.days} days, opening ${c.openOps} simulated transactions; log balances, the largest borrower and the exit queue.`,
     ledger: "Log each vault balance and its named operator.",
     post: "Confirm the mandate list, fee and any eligibility date are published together",
     daily_log: true, extra_docs: true,
@@ -142,23 +143,23 @@ const CLASS: Record<Family, ClassSpec> = {
   allocator: {
     metric: "venue balances, days deployed",
     path: "Trace capital to named venues; note caps and exits.",
-    sim: (cap, d, cash) => "Paper: place " + cap + " across two named venues for " + d + " days; record each share and cap headroom.",
+    sim: (c) => `Paper walk: place ${c.cap} across two named venues for ${c.days} days; record each venue balance, its cap headroom and the exit path.`,
     ledger: "Log venue, balance, cap and the day read.",
     post: "Check the venue list against your recorded page and flag silent additions",
     daily_log: true, extra_docs: false,
   },
   lending: {
     metric: "supplied balance",
-    path: "Read supply/borrow caps and the oracle per asset.",
-    sim: (cap, d, cash) => "Paper: supply " + cap + " against the quoted utilisation for " + d + " days; record cap headroom.",
+    path: "Read borrow and supply caps with the oracle per asset.",
+    sim: (c) => `Paper walk: supply ${c.cap} at the quoted utilisation for ${c.days} days, opening ${c.openOps} simulated transactions; log borrow headroom, a borrower health factor and the withdrawal path.`,
     ledger: "Log supplied balance, utilisation and cap headroom per read.",
     post: "Re-read caps and oracle; a change without notice is a stop",
     daily_log: true, extra_docs: false,
   },
   dex: {
     metric: "liquidity or volume",
-    path: "Quote a small notional read-only: depth and impact.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of liquidity in a stated price band for " + d + " days (" + cash + " cash); log the quoted impact.",
+    path: "Quote one notional, read-only: depth and impact.",
+    sim: (c) => `Paper walk: assume a stated pair and band, place ${c.cap} two-sided for ${c.days} days, opening ${c.openOps} simulated transactions; log the out-of-range level, depth and fee tier.`,
     ledger: "Log depth, impact and the fee tier the quote used.",
     post: "Re-quote the same notional and compare impact with the recorded day",
     daily_log: true, extra_docs: false,
@@ -166,7 +167,7 @@ const CLASS: Record<Family, ClassSpec> = {
   vault: {
     metric: "vault share-days",
     path: "List vaults, strategies and redemption terms.",
-    sim: (cap, d, cash) => "Paper: " + cap + " in the dominant vault for " + d + " days (" + cash + " cash); log share-days and exit time.",
+    sim: (c) => `Paper walk: ${c.cap} in the named vault for ${c.days} days, opening ${c.openOps} simulated transactions; log share price, the strategy set and the queued exit time.`,
     ledger: "Log share price, exit terms and queue time per read.",
     post: "Verify queued exits still settle inside the published time",
     daily_log: false, extra_docs: false,
@@ -174,7 +175,7 @@ const CLASS: Record<Family, ClassSpec> = {
   rwa: {
     metric: "balance-days vs attestation",
     path: "Read issuer docs: backing, custodian, redemption.",
-    sim: (cap, d, cash) => "Paper: " + cap + " held " + d + " days; record the attestation date at each read.",
+    sim: (c) => `Paper walk: ${c.cap} held ${c.days} days against the latest attestation, opening ${c.openOps} simulated transactions; log the redemption minimum, who may redeem and its window.`,
     ledger: "Log balance, attestation date and redemption window.",
     post: "Confirm the redemption window and the latest attestation are current",
     daily_log: false, extra_docs: true,
@@ -182,7 +183,7 @@ const CLASS: Record<Family, ClassSpec> = {
   derivatives: {
     metric: "open interest or funding days",
     path: "Read margin, funding and liquidation terms.",
-    sim: (cap, d, cash) => "Paper: " + cap + " as margin against the quoted liquidation distance for " + d + " days; log funding.",
+    sim: (c) => `Paper walk: ${c.cap} as margin on the quoted contract for ${c.days} days, opening ${c.openOps} simulated transactions; set the position so the maintenance margin stays under half of it, and log funding per day.`,
     ledger: "Log funding, open interest and the liquidation price per read.",
     post: "Re-read funding and liquidation terms; compare with your copy",
     daily_log: true, extra_docs: false,
@@ -190,15 +191,15 @@ const CLASS: Record<Family, ClassSpec> = {
   yield: {
     metric: "balance-days in the strategy",
     path: "Read how the balance is used; note rate labels.",
-    sim: (cap, d, cash) => "Paper: " + cap + " in the named strategy for " + d + " days; record the label of any quoted rate.",
-    ledger: "Log balance, strategy and the quoted rate's label per read.",
+    sim: (c) => `Paper walk: ${c.cap} through the named strategy or staking route for ${c.days} days, opening ${c.openOps} simulated transactions; log any receipt token and its underlying and the unstake delay.`,
+    ledger: "Log balance, strategy and the quoted rate\u2019s label per read.",
     post: "Confirm the strategy set is unchanged and any rate is still labelled base",
     daily_log: false, extra_docs: false,
   },
   stable: {
     metric: "supply or minted balance",
     path: "Read the peg, collateral and reset condition.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of the stable asset for " + d + " days; log peg and collateral share.",
+    sim: (c) => `Paper walk: ${c.cap} of the asset for ${c.days} days, opening ${c.openOps} simulated transactions; log its reserve figure, collateral share, mint and redeem path.`,
     ledger: "Log peg, collateral share and oracle reading.",
     post: "Re-read collateral and oracle before treating the peg as stable",
     daily_log: true, extra_docs: true,
@@ -206,7 +207,7 @@ const CLASS: Record<Family, ClassSpec> = {
   bridge: {
     metric: "custodied or mirrored assets",
     path: "Find locked assets; read delay and admin control.",
-    sim: (cap, d, cash) => "Paper: route " + cap + " through the bridge for " + d + " days; record queue length each read.",
+    sim: (c) => `Paper walk: route ${c.cap} through the bridge and back over ${c.days} days, opening ${c.openOps} simulated transactions; log queue length, delay and who can change the admin.`,
     ledger: "Log queue length, delay and the admin control observed.",
     post: "Check the withdrawal queue is open and admin control has not moved",
     daily_log: true, extra_docs: true,
@@ -214,15 +215,15 @@ const CLASS: Record<Family, ClassSpec> = {
   chain: {
     metric: "staked or deposited balance",
     path: "Read validator economics and published exits.",
-    sim: (cap, d, cash) => "Paper: " + cap + " as a described chain deposit for " + d + " days; log the block producer's share.",
-    ledger: "Log balance, validator set and the block producer's stated share.",
+    sim: (c) => `Paper walk: ${c.cap} as a described chain deposit for ${c.days} days, opening ${c.openOps} simulated transactions; log the block producer share, unbonding time and the official bridge.`,
+    ledger: "Log balance, validator set and the block producer\u2019s stated share.",
     post: "Confirm the official bridge and validator set are unchanged",
     daily_log: false, extra_docs: true,
   },
   prediction: {
     metric: "resolved contract volume",
     path: "Read resolved markets only: settlement, disputes.",
-    sim: (cap, d, cash) => "Paper: replay " + d + " days of resolved contracts; record volume and any disputed settlement.",
+    sim: (c) => `Paper walk: replay ${c.days} days of resolved contracts with no position, opening ${c.openOps} simulated transactions; log the resolution source, the settlement date and any disputed outcome.`,
     ledger: "Log resolved volume, settlement date, dispute outcome.",
     post: "Re-read settlement rules and any dispute history for changes",
     daily_log: false, extra_docs: true,
@@ -230,7 +231,7 @@ const CLASS: Record<Family, ClassSpec> = {
   anchor_btc: {
     metric: "BTC anchored, holding days",
     path: "Read peg, custodian and redemption path.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of anchored BTC for " + d + " days; log the mint and redeem route each read.",
+    sim: (c) => `Paper walk: ${c.cap} of anchored BTC for ${c.days} days, opening ${c.openOps} simulated transactions; log backing, attestation date, mint and redeem time.`,
     ledger: "Log anchored amount, custodian and redemption time.",
     post: "Verify the custodian or federation has not changed and redemptions clear",
     daily_log: false, extra_docs: true,
@@ -238,7 +239,7 @@ const CLASS: Record<Family, ClassSpec> = {
   otc: {
     metric: "settled trade volume",
     path: "Read matching, settlement and fee rules.",
-    sim: (cap, d, cash) => "Paper: " + cap + " as a described order over " + d + " days; record the implied fill and settlement leg.",
+    sim: (c) => `Paper walk: ${c.cap} as an unfilled order for ${c.days} days; record the implied fill size, the settlement leg and the fee per paper fill.`,
     ledger: "Log quoted size, settlement leg and fee per paper fill.",
     post: "Confirm settlement rules and fee schedule are unchanged",
     daily_log: false, extra_docs: true,
@@ -246,7 +247,7 @@ const CLASS: Record<Family, ClassSpec> = {
   payments: {
     metric: "routed value or liquidity",
     path: "Read routing rules and the fee schedule.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of channel liquidity for " + d + " days; log routed value and fees per read.",
+    sim: (c) => `Paper walk: ${c.cap} as channel liquidity for ${c.days} days, opening ${c.openOps} simulated transactions; log routed value, channel balance and the fee taken per route.`,
     ledger: "Log channel or route balance, routed value and fee per read.",
     post: "Re-read routing and fee rules for changes",
     daily_log: true, extra_docs: true,
@@ -254,7 +255,7 @@ const CLASS: Record<Family, ClassSpec> = {
   insurance: {
     metric: "cover written, claims",
     path: "Read cover terms, pricing and claims.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of described cover for " + d + " days; record the premium quote and claim history.",
+    sim: (c) => `Paper walk: ${c.cap} of described cover for ${c.days} days, opening ${c.openOps} simulated transactions; log the quoted premium, the covered events and the settled claims record.`,
     ledger: "Log cover amount, quoted premium and settled claims per read.",
     post: "Confirm the cover terms and claim record are published together",
     daily_log: false, extra_docs: true,
@@ -262,7 +263,7 @@ const CLASS: Record<Family, ClassSpec> = {
   governance: {
     metric: "published incentive budget",
     path: "Read the programme, budget and accrual rule.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of described participation for " + d + " days; record the budget share you would expect.",
+    sim: (c) => `Paper walk: ${c.cap} of described participation for ${c.days} days; record the budget, the accrual rule and the share you would expect.`,
     ledger: "Log described participation, budget and the accrual rule.",
     post: "Confirm the budget and accrual rule are published together",
     daily_log: false, extra_docs: true,
@@ -270,7 +271,7 @@ const CLASS: Record<Family, ClassSpec> = {
   card: {
     metric: "card spend or deposit",
     path: "Read cashback terms and region limits.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of described deposit for " + d + " days; record the quoted cashback terms.",
+    sim: (c) => `Paper walk: ${c.cap} of described deposit for ${c.days} days, opening ${c.openOps} simulated transactions; log the quoted cashback rate, the settlement asset and the eligibility region.`,
     ledger: "Log deposit balance, quoted cashback and eligibility region.",
     post: "Confirm the terms and region are unchanged",
     daily_log: false, extra_docs: true,
@@ -278,7 +279,7 @@ const CLASS: Record<Family, ClassSpec> = {
   privacy: {
     metric: "minted notes or routed balance",
     path: "Read proof, relayer and compliance rules.",
-    sim: (cap, d, cash) => "Paper: " + cap + " of described privacy use for " + d + " days; log relayer fees and any compliance note.",
+    sim: (c) => `Paper walk: ${c.cap} of described privacy use for ${c.days} days, opening ${c.openOps} simulated transactions; log the relayer fee, the exit route and any compliance note.`,
     ledger: "Log routed balance, relayer fee and any compliance note.",
     post: "Re-read the proof and relayer rules for changes",
     daily_log: false, extra_docs: true,
@@ -286,13 +287,12 @@ const CLASS: Record<Family, ClassSpec> = {
   indexes: {
     metric: "index units",
     path: "Read basket, rebalance rule and fees.",
-    sim: (cap, d, cash) => "Paper: " + cap + " tracked for " + d + " days; log the basket weights and rebalance date.",
+    sim: (c) => `Paper walk: ${c.cap} tracked for ${c.days} days, opening ${c.openOps} simulated transactions; log the basket weights, the next rebalance date and the stated fee.`,
     ledger: "Log basket weights, rebalance date and stated fee.",
     post: "Confirm the basket and rebalance rule are unchanged",
     daily_log: false, extra_docs: true,
   },
 };
-
 // Cash cost of the paper assumptions: carrying $1,500 for 30 days at 5%/yr is
 // $6.16 and the stated fee is $10.00, so $16.16 is spent before any study time.
 const cashCost = (cap: number, pct: number, days: number) => cap * (pct / 100) * (days / 365);
@@ -352,53 +352,70 @@ export function buildFarmSteps(row: Row): FarmStep[] {
   const floor90 = Math.round(tvl * 0.9);
   const when = recheckDay(sc.decision, age);
   const on = recheckDate(row.as_of, when);
+  const dayJoin = recheckDate(row.as_of, 7);
+  const dayMonth = recheckDate(row.as_of, 30);
   const peer = row.refit.comparables[0];
   const r0 = peer && peer.tvl_usd > 0 && peer.mcap_usd > 0 ? peer.mcap_usd / peer.tvl_usd : null;
   const ratio = r0 == null ? null : (r0 < 0.01 ? r0.toPrecision(3) : r0.toFixed(2)) + "x";
+  const tx = ck.tx, each = cents(f.extra_fee_usd / tx);
   const why = sc.decision === "TRACE" ? "peers first" : sc.decision === "RECHECK" ? "volatile or missing field" : sc.decision === "OBSERVE" ? "90-day floor" : "monthly read";
+  const guard = guardOf(row);
+  const SNAP = 'snapshot ' + row.as_of;
+  const openOps = Math.floor(tx / 2), closeOps = tx - openOps;
+  const ops = [0, 0, 0, 0, openOps, closeOps, 0];
   const d: Draft[] = [];
   d.push({
     stop: "Stop: TVL under " + usd(floor90) + " (research assumption).",
     text: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank + " at " + row.as_of + " snapshot; re-read " + on + ", " + why + ".",
+    day: "Day 0",
   });
   d.push(n === 0
     ? {
         stop: "Stop: no verified peer yet.",
         text: "No " + cat + " peer on record; find and verify one before comparing.",
+        day: "Day 0",
       }
     : {
         stop: "Stop if that peer cannot be checked.",
         text: (n === 1 ? "Only peer " : "Nearest of " + n + ": ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio + " mcap/TVL" : " re-read") + "; verify it on the record.",
+        day: "same day",
       });
   d.push({
     stop: "Stop if the clause names no unit or date.",
     text: "Log the official clause: unit (" + c.metric + "), cut-off, who qualifies.",
+    day: "same day",
   });
   d.push({
     stop: "Stop: " + ck.exit + ".",
-    text: c.path + " Log " + ck.rec + " for " + row.name + ".",
+    text: c.path + ' Log ' + ck.rec + ' for ' + row.name + '.',
+    day: "same day",
   });
   d.push({
     stop: "Stop if a step asks for a signature.",
-    text: c.sim(cap, days, cash),
+    text: c.sim({ cap, capNum: f.simulated_capital_usd, days, cash, openOps, name: row.name, tvl, n }),
+    day: "day 0",
   });
   const d7 = chg == null ? "7d missing, not zero" : "7d base " + sign(chg);
   d.push({
     stop: "Stop if no rule, unit or date is logged.",
-    text: c.ledger.replace(/\.$/, "") + "; " + d7 + "; log from " + row.as_of + ", recheck +7d and +30d.",
+    text: c.ledger.replace(/\.$/, "") + "; " + d7 + "; D7 " + dayJoin + " · D30 " + dayMonth + ".",
+    day: "Day 7, Day 30",
   });
   d.push({
     stop: "Stop on unverified address, terms or fee.",
-    text: c.post.charAt(0).toUpperCase() + c.post.slice(1) + "; if a launch is announced, check the official address, who qualifies and the fee; net amount vs " + total + ".",
+    text: "If issued: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + "; verify the official address, who qualifies and the fee; net vs " + total + ".",
+    day: "If issued",
   });
+  if (row.refit.sibling_check) d[1].text = d[1].text.replace(/\.$/, "") + ". Check " + row.refit.sibling_check.matched.join(", ") + ": same first word, marked; not proof of one asset.";
   const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
   const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
-  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i] }));
+  const feeAt = (i: number) => (ops[i] === 0 ? 0 : Math.round((cents((f.extra_fee_usd * (ops.slice(0, i + 1).reduce((a2, b2) => a2 + b2, 0))) / tx) - cents((f.extra_fee_usd * (ops.slice(0, i).reduce((a2, b2) => a2 + b2, 0))) / tx)) * 100) / 100);
+  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i], day: x.day, paper_ops: ops[i], paper_fee_usd: feeAt(i) }));
 }
-// The board line: the action, its minutes, the $0 read and its stop rule.
 export function boardLine(s: FarmStep): string {
   const stop = String(s.stop || "").replace(/^\s*stop\s*[:\u2014\u2013-]?\s*/i, "").replace(/\.$/, "");
-  const line = `${s.text} Approx. ${s.minutes} min, $0 read-only. Stop: ${stop}.`;
+  const fee = s.paper_fee_usd ?? 0, ops = s.paper_ops ?? 0;
+  const line = `${s.text} ${s.day ? `(${s.day}) ` : ""}$0 real, ${s.minutes} min.${ops ? ` Paper: ${ops} simulated transactions, ${money(fee)} fee.` : " No simulated transaction."} Stop: ${stop}.`;
   const clipped = line.length > 600 ? `${line.slice(0, 597).trimEnd()}...` : line;
   return clipped.length < 20 ? `${clipped} Approx. ${s.minutes} min, $0 read-only.` : clipped;
 }
@@ -436,16 +453,23 @@ general: { obj: "the operating limit and the unit the record uses", rec: "the li
 
 // Snapshot-only risk notes: what the record itself says about the marked family
 // and the asset, before any other reading. Empty when nothing applies.
+function siblingNote(row: Row): string {
+  const s = row.refit.sibling_check;
+  if (!s) return "";
+  return "Another row, " + s.matched.join(", ") + ", shares the first word '" + s.word + "' and carries a marker (" + s.via.join("; ") + "); review whether they are the same product. This is not proof of one asset.";
+}
 function guardOf(row: Row): string {
   const cat = (row.category ?? "").toLowerCase(), name = (row.name ?? "").toLowerCase();
   const own = row.refit.has_token_marker === true, fam = row.refit.family_has_marker === true;
+  const sib = siblingNote(row);
+  const add = (t: string) => (sib ? t + " " + sib : t);
   if (own) return "The snapshot already records a token marker for this row; confirm which asset it belongs to before any other reading.";
-  if (/^chain$|(^|\s)chain$/.test(cat)) return "This row is a chain: it may already have a native fee token outside the record; confirm ownership before any other reading.";
-  if (/stable|usd/.test(cat) || /wrapper/.test(name)) return "This is a stablecoin or wrapper-shaped record: the unit may be a claim on another asset; confirm which asset is being read.";
-  if (/staking pool|restaking/.test(cat)) return "This is a staking or restaking route: a receipt may stand for an asset already marked elsewhere; trace the receipt first.";
-  if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) return "This row is BTC-related and may be a derivative of an asset already recorded; check the backing before any other reading.";
-  if (fam) return "Another version of this family already carries a token marker; this unmarked row may be a duplicate view; recheck ownership first.";
-  return "";
+  if (/^chain$|(^|\s)chain$/.test(cat)) return add("This row is a chain: it may already have a native fee token outside the record; confirm ownership before any other reading.");
+  if (/stable|usd/.test(cat) || /wrapper/.test(name)) return add("This is a stablecoin or wrapper-shaped record: the unit may be a claim on another asset; confirm which asset is being read.");
+  if (/staking pool|restaking/.test(cat)) return add("This is a staking or restaking route: a receipt may stand for an asset already marked elsewhere; trace the receipt first.");
+  if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) return add("This row is BTC-related and may be a derivative of an asset already recorded; check the backing before any other reading.");
+  if (fam) return add("Another version of this family already carries a token marker; this unmarked row may be a duplicate view; recheck ownership first.");
+  return sib;
 }
 
 export function buildScenario(row: Row): Scenario {

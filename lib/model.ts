@@ -96,7 +96,7 @@ export function classify(p: RawProtocol, watch: Set<string>, family: Map<string,
   const tokened = p.gecko_id != null || p.symbol != null;
 
   // 1. A watchlist row is always a subject: the house's rule already screened it.
-  if (watch.has(p.slug)) return { ...base, in: true, kind: "subject", reason: "on the house watchlist: records no token and no wrapped/staked/bridge/exchange marker" };
+  if (watch.has(p.slug)) return { ...base, in: true, kind: "subject", reason: "on the house watchlist, which is a screening list and not a clean bill" };
 
   // 2. An existing token excludes a row. Recorded fact only, never inferred.
   if (tokened) {
@@ -106,10 +106,10 @@ export function classify(p: RawProtocol, watch: Set<string>, family: Map<string,
   }
 
   // 3. Shape markers, drawn only from fields the snapshot carries.
-  if (word("wrapped").test(name)) return { ...base, in: false, kind: "wrapped", reason: "name carries a 'wrapped' word: a wrapped product of a token that trades" };
-  if (word("staked").test(name) || word("staking").test(name)) return { ...base, in: false, kind: "wrapped", reason: "name carries a 'staked'/'staking' word: a derivative of a token that trades" };
-  if (LEGACY_DERIV_CATS.has(cat)) return { ...base, in: false, kind: "derivative", reason: "category '" + cat + "' is a staked, restaked or exchange line tracked beside a token that trades" };
-  if (BRIDGE_CATS.has(cat)) return { ...base, in: false, kind: "bridge", reason: "category '" + cat + "': a bridge locks or mirrors a token that trades rather than issuing one" };
+  if (word("wrapped").test(name)) return { ...base, in: false, kind: "wrapped", reason: "name carries a 'wrapped' word: a wrapped form of another asset, not an issuer" };
+  if (word("staked").test(name) || word("staking").test(name)) return { ...base, in: false, kind: "wrapped", reason: "name carries a 'staked'/'staking' word: a receipt or derivative, not an issuer" };
+  if (LEGACY_DERIV_CATS.has(cat)) return { ...base, in: false, kind: "derivative", reason: "category '" + cat + "' is a staked, restaked or exchange class, a derivative line rather than an issuer" };
+  if (BRIDGE_CATS.has(cat)) return { ...base, in: false, kind: "bridge", reason: "category '" + cat + "': a bridge class, it moves an asset rather than issuing one" };
   if (EXCHANGES.test(name)) return { ...base, in: false, kind: "exchange", reason: "name begins with an exchange's name: an exchange line, not an issuer" };
 
   // 4. A version line: the newest token-free member of the family holds the
@@ -221,6 +221,8 @@ export interface Row {
     // marker state read straight from the snapshot, used only for the risk note
     has_token_marker: boolean;
     family_has_marker: boolean;
+    // The first word of the slug, when a marked row starts with the same word.
+    sibling_check: { word: string; matched: string[]; via: string[] } | null;
     comparables: { name: string; slug: string; tvl_usd: number; mcap_usd: number }[];
     signals: { kind: string; text: string }[];
     rank_band: { p10: number; p90: number; median: number; top10: number; reps: number; note: string };
@@ -433,6 +435,13 @@ export function buildRadar(snap: Snapshot) {
       weak_evidence: sameCat.length < 3,
       has_token_marker: r.raw.gecko_id != null || r.raw.symbol != null,
       family_has_marker: protocols.some((q) => q.slug !== r.slug && familyKey(q.slug) === familyKey(r.slug) && (q.gecko_id != null || q.symbol != null)),
+      sibling_check: (() => {
+        const word = String(r.slug).split("-")[0].toLowerCase();
+        if (word.length < 3) return null;
+        const hits = protocols.filter((q) => q.slug !== r.slug && String(q.slug).split("-")[0].toLowerCase() === word && (q.gecko_id != null || q.symbol != null));
+        if (!hits.length) return null;
+        return { word: word, matched: hits.slice(0, 3).map((q) => q.slug), via: hits.slice(0, 3).map((q) => (q.gecko_id ? "gecko " + String(q.gecko_id) : "symbol " + String(q.symbol))) };
+      })(),
       comparables: compared.map((c) => ({ name: c.name, slug: c.slug, tvl_usd: c.tvl, mcap_usd: c.mcap })),
       signals: signalsFor({ change: r.raw.change_7d, age: r.age.status === "known" ? r.age.days : null, peerCount: sameCat.length }),
       rank_band: {

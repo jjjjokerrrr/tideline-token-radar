@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang=en>
-<head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Tideline · Pre-token radar</title><link rel=stylesheet href=app.css></head>
+<head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Tideline · Token launch radar</title><link rel=stylesheet href=app.css></head>
 <body>
 <nav class=nav><div class=navin>
 <span class=brand><svg width=22 height=16 viewBox="0 0 22 16" aria-hidden=true fill=none stroke="#84edcf" stroke-width="1.7"><path d="M1 5c3-3 5 3 8 0s5 3 8 0M1 9c3-3 5 3 8 0s5 3 8 0M1 13c3-3 5 3 8 0s5 3 8 0"/></svg>Tideline</span>
@@ -9,7 +9,7 @@
 </div></nav>
 <main>
 <header class=mast id=mast>
-<div class=mast-l><h1>Pre-token radar</h1><p class=lede>Conditional launch cap · no timing or reward forecast</p><div class=verify id=verify>checking…</div></div>
+<div class=mast-l><h1>Token launch radar</h1><p class=lede>No marker ≠ verified tokenless · conditional cap, no launch forecast</p><div class=verify id=verify>checking…</div></div>
 <div class=split3 id=split></div>
 <div class=heroside id=heroside></div>
 </header>
@@ -21,7 +21,7 @@
 <select id=f-list aria-label=List><option value="">All lists</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
 <select id=f-dec aria-label=Decision><option value="">Any decision</option><option value=STUDY>STUDY</option><option value=OBSERVE>OBSERVE</option><option value=RECHECK>RECHECK</option><option value=TRACE>TRACE</option></select>
 <button class=btn id=f-peers aria-pressed=false>≥3 peers</button>
-<label class=chk><input type=checkbox id=f-guard> Guard only</label>
+<select id=f-guard aria-label="Guard filter"><option value="">All rows</option><option value=x>Guarded out</option><option value=w>Guard only</option></select>
 <button class=btn id=export>Export</button>
 <button class=btn id=reset>Reset</button>
 <span class=cnt id=count></span>
@@ -29,7 +29,7 @@
 <div class="fbar" id=fbar hidden></div>
 <div class=split><div style="min-width:0"><div class=tablecol><table class=grid id=grid><thead id=head></thead><tbody id=body></tbody></table><p class=empty id=empty hidden></p></div><div class=card id=stress hidden></div></div><aside class=panel id=panel></aside></div>
 </section>
-<section id=model class="view" hidden></section>
+<section id=model class=view hidden></section>
 <section id=records class="view" hidden></section>
 <section id=aside class="view" hidden></section>
 </main>

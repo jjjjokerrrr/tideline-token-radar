@@ -1,100 +1,88 @@
-(G=>{
+((G) => {
 "use strict";
-const EXCL=new Set(["Bridge","Canonical Bridge","Cross Chain Bridge","CEX","Liquid Staking","Liquid Restaking","Restaked BTC"]);
-const NAME=/\b(wrapped|staked|staking|restaked)\b/i;
-const sig=z=>1/(1+Math.exp(-z));
-const family=slug=>String(slug).toLowerCase().replace(/[- ]v?[0-9]+(\.[0-9]+)*$/,"");
-const mean=v=>v.reduce((a,b)=>a+b,0)/v.length;
-const hash=s=>{let h=2166136261;for(let i=0;i<s.length;i++){h ^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}return h>>>0;};
-const keep=p=>!EXCL.has(p.category||"")&&!NAME.test(p.name||"")&&typeof p.tvl_usd==="number"&&p.tvl_usd>0;
-function rowsOf(snap){
-const at=Date.parse(snap.as_of+"T00:00:00Z");
-return snap.protocols.filter(keep).map(p=>{
-const d=p.listed_at?(at-Date.parse(p.listed_at+"T00:00:00Z"))/864e5:NaN;
-const c=typeof p.change_7d==="number"&&isFinite(p.change_7d)?Math.max(-50,Math.min(50,p.change_7d)):null;
-return{slug:p.slug,cat:p.category||"*",y:p.gecko_id!=null||p.symbol!=null?1:0,date:p.listed_at||null,
-x:[Math.log(p.tvl_usd),Math.log1p(new Set(p.chains||[]).size),c,isFinite(d)&&d>=0?d:null]};
-});
-}
-function train(rows){
-const mu=[],sd=[];
-for(let j=0;j<4;j++){const v=rows.map(r=>r.x[j]).filter(v=>v!=null),m=v.length?mean(v):0;mu.push(m);sd.push(v.length?Math.sqrt(mean(v.map(x=>(x-m)*(x-m))))||1:1);}
-const cats=[...new Set(rows.map(r=>r.cat))].sort();
-return{mu,sd,cat:new Map(cats.map((c,i)=>[c,i])),rows:rows.map(r=>({r,z:[1].concat(r.x.map((v,j)=>(v==null?0:(v-mu[j])/sd[j]))) })) };
-}
-function predict(m,r){
-const z=[1].concat(r.x.map((v,j)=>(v==null?0:(v-m.mu[j])/m.sd[j]))), k= m.cat.get(r.cat);
-return{z,k:k==null?-1:k};
-}
-function fit(m,lam){
-const n=m.rows.length,p=5+m.cat.size,b=new Array(p).fill(0),g=new Array(p).fill(0);
-const lr=1/(1.5*n+lam);
-for(let it=0;it<4500;it++){
-g.fill(0);
-for(const{r,z}of m.rows){
-const pk=m.cat.get(r.cat);
-let dot=z[0]*b[0]+z[1]*b[1]+z[2]*b[2]+z[3]*b[3]+z[4]*b[4];
-if(pk!=null)dot+=b[5+pk];
-const e=r.y-sig(dot);
-for(let j=0;j<5;j++)g[j]+=e*z[j];
-if(pk!=null)g[5+pk]+=e;
-}
-let big=0;
-for(let j=0;j<p;j++){const gj=j?g[j]-lam*b[j]:g[j];if(gj){b[j]+=lr*gj;if(Math.abs(gj)>big)big=Math.abs(gj);}}
-if(big<1e-6)break;
-}
-return b;
-}
-const dot=(z,k,b)=>z[0]*b[0]+z[1]*b[1]+z[2]*b[2]+z[3]*b[3]+z[4]*b[4]+(k<0?0:b[5+k]);
-const brier=(rows,key)=>mean(rows.map(r=>(r[key]-r.y)**2));
-const auc=rows=>{
-const P=rows.filter(r=>r.y===1),N=rows.filter(r=>r.y===0);
-if(!P.length||!N.length)return NaN;
-let s=0;
-for(const a of P)for(const b of N)s+=a.p>b.p?1:a.p===b.p?0.5:0;
-return s/(P.length*N.length);
+const BRIDGE = new Set(["Bridge", "Canonical Bridge", "Cross Chain Bridge"]);
+const DERIV = new Set(["Liquid Staking", "Liquid Restaking", "Restaked BTC", "CEX"]);
+const EXCH = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
+const VER = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
+const word = (w) => new RegExp("(^|[^a-z])" + w + "([^a-z]|$)", "i");
+const tokened = (p) => p.gecko_id != null || p.symbol != null;
+const cap = (p) => (typeof p.mcap_usd === "number" && p.mcap_usd > 0 ? p.mcap_usd : 0);
+const shape = (p) => {
+const cat = p.category ?? "", name = p.name.trim();
+return word("wrapped").test(name) || word("staked").test(name) || word("staking").test(name) ||
+DERIV.has(cat) || BRIDGE.has(cat) || EXCH.test(name) || word("wrapped").test(cat) || /staked|wrapped|restaked/i.test(cat);
 };
-const bins=rows=>{const o=[];for(let k=0;k<5;k++){const v=rows.filter(r=>Math.floor(r.p*5)===k);o.push({bin:k,n:v.length,meanP:v.length?mean(v.map(r=>r.p)):null,rate:v.length?mean(v.map(r=>r.y)):null});}return o;};
-function summarise(m,fold,test,lam){
-const b=fit(m,lam),base=mean(m.rows.map(q=>q.r.y));
-const rows=test.map(r=>{const{z,k}=predict(m,r);return{slug:r.slug,fold,group:r.slug,y:r.y,p:sig(dot(z,k,b)),base};});
-return{n:rows.length,pos:rows.filter(r=>r.y===1).length,brier:brier(rows,"p"),baseBrier:brier(rows,"base"),auc:auc(rows),bins:bins(rows),rows};
+const rank = (p) => { const v = VER.exec(p.name); return v ? Number(v[1].replace(/[vV]/, "")) || 1 : 1; };
+const keyOf = (p) => p.name.replace(VER, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const guardOf = (p) => {
+const cat = (p.category ?? "").toLowerCase(), name = (p.name ?? "").toLowerCase();
+if (/^chain$|(^|\s)chain$/.test(cat)) return "chain";
+if (/stable|usd/.test(cat) || /wrapper/.test(name)) return "stable";
+if (/staking pool|restaking/.test(cat)) return "staking";
+if (/anchor btc|decentralized btc/.test(cat) || /btc/.test(name)) return "btc";
+if (/lending|cdp/.test(cat) && tokened(p)) return "marker";
+return "";
+};
+const siblingOf = (p, all) => {
+const w = String(p.slug).split("-")[0].toLowerCase();
+if (w.length < 3) return null;
+const hit = all.find((q) => q.slug !== p.slug && String(q.slug).split("-")[0].toLowerCase() === w && tokened(q));
+return hit ? hit.slug : null;
+};
+function screen(snap) {
+const watch = new Set(snap.watchlist || []), groups = new Map();
+snap.protocols.forEach((p) => { const k = keyOf(p); (groups.get(k) || groups.set(k, []).get(k)).push(p); });
+const out = [];
+for (const p of snap.protocols) {
+let kind = "subject", listed = false;
+const clash = watch.has(p.slug) && tokened(p);
+if (watch.has(p.slug)) listed = true;
+else if (tokened(p)) { kind = cap(p) > 0 ? "marked-cap" : "marked"; }
+else if (shape(p)) { if (word("wrapped").test(p.name) || word("staked").test(p.name) || word("staking").test(p.name)) kind = "wrapped"; else if (DERIV.has(p.category ?? "")) kind = "derivative"; else if (BRIDGE.has(p.category ?? "")) kind = "bridge"; else if (EXCH.test(p.name)) kind = "exchange"; else kind = "wrapped"; }
+else {
+const fam = groups.get(keyOf(p)) || [p];
+const free = fam.filter((q) => !tokened(q) && !shape(q));
+const picks = watch.size ? free.filter((q) => watch.has(q.slug)) : [];
+const pool = picks.length ? picks : free;
+const keep = pool.slice().sort((a, b) => rank(b) - rank(a) || b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : 1))[0] || null;
+if (!VER.test(p.name) && fam.length === 1) listed = true;
+else if (keep && keep.slug === p.slug) { listed = true; }
+else kind = "version";
 }
-function markerStudy(snap){
-if(!snap||!Array.isArray(snap.protocols))return{ok:false,errors:["no protocols"]};
-const rows=rowsOf(snap),pos=rows.filter(r=>r.y===1).length;
-if(rows.length<40||pos<10||rows.length-pos<10)return{ok:false,errors:["too few rows or markers"]};
-const lam=5;
-const par=new Map(rows.map(r=>[r.slug,r.slug]));
-const root=x=>{while(par.get(x)!==x){par.set(x,par.get(par.get(x)));x=par.get(x);}return x;};
-const join=(a,b)=>{const x=root(a),y=root(b);if(x!==y){if(x<y)par.set(y,x);else par.set(x,y);}};
-const seen=new Map();
-for(const p of snap.protocols.filter(keep)){
-for(const k of["s:"+family(p.slug),p.symbol&&"y:"+p.symbol,p.gecko_id&&"g:"+p.gecko_id]){
-if(!k)continue;
-if(seen.has(k))join(seen.get(k),p.slug);else seen.set(k,p.slug);
+out.push({ slug: p.slug, kind: listed ? "subject" : kind, listed, clash, guard: guardOf(p), sibling: siblingOf(p, snap.protocols) });
 }
+return out;
 }
-const group=slug=>root(slug),fold=slug=>hash(root(slug))%5;
-const cv=[];
-for(let k=0;k<5;k++){
-const tr=rows.filter(r=>fold(r.slug)!==k),te=rows.filter(r=>fold(r.slug)===k);
-if(tr.length&&te.length)cv.push(...summarise(train(tr),k,te,lam).rows);
+function screenRadar(D) {
+const errs = [], push = (m) => { if (errs.length < 12) errs.push(m); };
+const src = D && D.snapshot ? D : { rows: (D && D.rows) || [], excluded: (D && D.excluded) || [], snapshot: D };
+const snap = src.snapshot;
+if (!snap || !Array.isArray(snap.protocols)) return { ok: false, errors: ["no snapshot"] };
+const mine = new Map(screen(snap).map((x) => [x.slug, x]));
+const rows = src.rows, ex = src.excluded, seen = new Set();
+const same = (k, m) => k === m || (k === "has_token" && (m === "marked" || m === "marked-cap"));
+rows.forEach((r) => seen.add(r.slug));
+ex.forEach((r) => seen.add(r.slug));
+snap.protocols.forEach((p) => { if (!seen.has(p.slug)) push("missing:" + p.slug); });
+if (seen.size !== snap.protocols.length) push("coverage " + seen.size + " of " + snap.protocols.length);
+rows.forEach((r) => { const m = mine.get(r.slug); if (!m || !m.listed) push("ranked but screened out:" + r.slug); });
+mine.forEach((x) => { if (x.clash) push("watchlist row carries a token marker:" + x.slug); });
+ex.forEach((r) => { const m = mine.get(r.slug); if (!m) return; if (m.listed) push("set aside but screened in:" + r.slug); if (!same(r.kind, m.kind)) push("kind " + r.slug + ": " + r.kind + " vs " + m.kind); });
+let guarded = 0;
+rows.forEach((r) => {
+const m = mine.get(r.slug);
+const want = !!(m && (m.guard || m.sibling)), have = !!(r.scenario && r.scenario.guard);
+if (want) guarded++;
+if (have !== want) push("guard " + r.slug + ": " + have + " vs " + want);
+});
+const sibAll = [...mine.values()].filter((x) => x.listed && x.sibling), kinds = {};
+mine.forEach((x) => { kinds[x.kind] = (kinds[x.kind] || 0) + 1; });
+const rest = [...mine.values()].filter((x) => !x.listed), marked = rest.filter((x) => x.kind === "marked" || x.kind === "marked-cap").length, aside = rest.length - marked;
+const evidence = [...mine.values()].map((x) => ({ slug: x.slug, kind: x.kind, sibling: x.sibling }));
+return { ok: !errs.length, errors: errs,
+counts: { ranked: rows.length, markedCap: kinds["marked-cap"] || 0, marked, aside, guarded, siblings: sibAll.length, sum: rows.length + marked + aside, kinds },
+triggers: sibAll.map((x) => x.slug), evidence };
 }
-if(!cv.length)return{ok:false,errors:["no folds"]};
-const cvS={n:cv.length,pos:cv.filter(r=>r.y===1).length,brier:brier(cv,"p"),baseBrier:brier(cv,"base"),auc:auc(cv),bins:bins(cv),rows:cv};
-const dated=rows.filter(r=>r.date).sort((a,b)=>(a.date<b.date?-1:a.date>b.date?1:0));
-const cut=dated.length?dated[Math.floor(dated.length*0.7)].date:null;
-const after=dated.filter(r=>r.date>=cut),g=new Set(after.map(r=>group(r.slug)));
-const before=dated.filter(r=>r.date<cut&&!g.has(group(r.slug)));
-let time={n:0,error:"not enough dated rows"};
-if(before.length>=40&&after.length>=20){
-const m=train(before),b=fit(m,lam),base=mean(before.map(r=>r.y));
-const rp=after.map(r=>{const{z,k}=predict(m,r);return{slug:r.slug,fold:null,group:group(r.slug),y:r.y,p:sig(dot(z,k,b)),base};});
-time={n:rp.length,pos:rp.filter(r=>r.y===1).length,trainN:before.length,cut,brier:brier(rp,"p"),baseBrier:brier(rp,"base"),auc:auc(rp),bins:bins(rp),rows:rp};
-}
-for(const r of cvS.rows.concat(time.rows||[]))r.group=group(r.slug);
-return{ok:true,errors:[],asOf:snap.as_of,n:rows.length,pos,neg:rows.length-pos,cv:cvS,time};
-}
-G.markerStudy=markerStudy;
-})(typeof window!=="undefined"?window:globalThis);
+G.screenRadar = screenRadar;
+if (typeof module !== "undefined" && module.exports) module.exports = { screenRadar };
+})(typeof window !== "undefined" ? window : globalThis);

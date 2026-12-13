@@ -142,7 +142,15 @@ for(const[k,g,m]of MODES){const f=fit(tr.map(r=>strip(r,g,m)));
 te.forEach((h,i)=>{out[i][k]=predict(f,strip(h,g,m));});}
 return out;};
 const KEYS=["full","noG","noM","noGM","TVL"];
-const metrics=rows=>Object.fromEntries(KEYS.map(k=>[k,stats(rows,k)]));
+const metrics=rows=>{
+const out=Object.fromEntries(KEYS.map(k=>[k,stats(rows,k)]));
+KEYS.forEach(k=>{out[k].wins=0;out[k].pairs=0;});
+const byFold={};rows.forEach(r=>{(byFold[r.fold]=byFold[r.fold]||[]).push(r);});
+Object.values(byFold).forEach(g=>{for(let i=0;i<g.length;i++)for(let j=i+1;j<g.length;j++){
+if(g[i].actual===g[j].actual)continue;
+const hi=g[i].actual>g[j].actual?g[i]:g[j],lo=hi===g[i]?g[j]:g[i];
+KEYS.forEach(k=>{out[k].pairs++;const a=hi[k],b=lo[k];if(a==null||b==null||a===b)return;if(a>b)out[k].wins++;});}});
+return out;};
 const foldRows=(rows,table)=>{const out=[];
 for(let k=0;k<=4;k++){const te=rows.filter(r=>table.get(r.slug)===k);
 if(!te.length)continue;
@@ -171,6 +179,19 @@ const F=band(foldRows(tr,bk)),lim=log(F);
 periods.push({train:tr.length,start:lo,end:hi,test:rows.length,factor:F,hit:rows.filter(r=>abs(log(r.full/r.actual))<=lim).length});}
 return{family:{rows:famRows,metrics:metrics(famRows)},forward:{rows:fwd,metrics:metrics(fwd),periods},factor,split};
 }
+const SEED=20261114,REPS=120;
+const lcg=seed=>{let x=seed>>>0;return()=>{x=(Math.imul(x,1664525)+1013904223)>>>0;return x/4294967296;};};
+// the P10-P90 bands, rebuilt here from the same seed and the same sort rule
+const bands=(train,subjects)=>{
+const rand=lcg(SEED),ranks=subjects.map(()=>[]),top=new Array(subjects.length).fill(0);
+for(let b=0;b<REPS;b++){
+const sample=train.map(()=>train[Math.floor(rand()*train.length)]);
+const f=fit(sample),vals=subjects.map(s=>predict(f,rowTo(s)));
+const order=subjects.map((s,i)=>({i,v:vals[i]})).sort((a,c)=>c.v-a.v||(subjects[a.i].slug<subjects[c.i].slug?-1:1));
+order.forEach((o,r)=>{ranks[o.i].push(r+1);if(r<10)top[o.i]++;});}
+const q=(xs,f)=>{const a=xs.slice().sort((p,z)=>p-z);return a[Math.min(a.length-1,Math.max(0,Math.round(f*(a.length-1))))];};
+return subjects.map((s,i)=>({slug:s.slug,p10:q(ranks[i],.1),p90:q(ranks[i],.9),median:q(ranks[i],.5),top10:top[i]}));};
+const rowTo=s=>({slug:s.slug,category:s.category,chains:s.chains,tvl:s.tvl,mcap:0,change:s.change,age:s.age});
 const replayRadar=(D,opts)=>{
 const errs=[],o=opts||{},snap=D&&(D.snapshot||o.snapshot),at=(D&&D.as_of)||(snap&&snap.as_of)||"";
 const push=m=>{if(errs.length<12)errs.push(m);};
@@ -212,9 +233,19 @@ else if(a.actual!==h.mcap)push("holdout:actual "+h.slug);
 });
 }
 const tok=snap.protocols.filter(p=>p.gecko_id!=null||p.symbol!=null).length;
-const res={ok:!errs.length,errors:errs,as_of:at,dropped:null,coverage:[snap.protocols.length,lib.length,test.length,Object.keys(values).length,tok],
+const booted=bands(test,Object.keys(values).map(s=>({slug:s,category:(bs.get(s)||{}).category||null,chains:((bs.get(s)||{}).chains||[]).length,tvl:(bs.get(s)||{}).tvl_usd,change:(bs.get(s)||{}).change_7d,age:age(bs.get(s)||{},at)})));
+const res={ok:!errs.length,errors:errs,as_of:at,dropped:null,boot:booted,reps:REPS,seed:SEED,coverage:[snap.protocols.length,lib.length,test.length,Object.keys(values).length,tok],
 values,ranks,watchlist:wl,holdouts:hold,score:[hold.length,e.length?exp(median(e)):NaN,e.filter(x=>x<=HUBER).length],tests:outside(D,snap,lib,test,at)};
 if(res.tests.split)push("tests: family across folds");
+const byBand=new Map(booted.map(b=>[b.slug,b]));
+D.rows.forEach(r=>{const b=byBand.get(r.slug),k=r.refit&&r.refit.rank_band;
+if(!b||!k)return push("band missing: "+r.slug);
+if(b.p10!==k.p10||b.p90!==k.p90||b.median!==k.median||b.top10!==k.top10)push("band differs: "+r.slug);
+if(k.reps!=null&&k.reps!==REPS)push("band reps: "+r.slug);});
+const meta=((D.refit||{}).bootstrap)||{};
+if(meta.seed!=null&&meta.seed!==SEED)push("bootstrap seed "+meta.seed+" vs "+SEED);
+if(meta.reps!=null&&meta.reps!==REPS)push("bootstrap reps "+meta.reps+" vs "+REPS);
+res.ok=!errs.length;
 return res;
 };
 G.replayRadar=replayRadar;

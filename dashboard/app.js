@@ -16,25 +16,28 @@ const guardOf=r=>(r.scenario?.guard)||"";
 const TOP=Math.max(...R.map(r=>r.implied_value_usd));
 const MARKED=EX.filter(x=>x.kind==="has_token"),ASIDE=EX.filter(x=>x.kind!=="has_token");
 const N={ranked:R.length,marked:MARKED.length,aside:ASIDE.length};
+const MK=window.screenRadar&&D.snapshot?window.screenRadar(Object.assign({snapshot:D.snapshot},D)):{ok:false,errors:["marker.js did not load"],counts:{}};
+const MGUARD=new Set((R||[]).filter(r=>guardOf(r)).map(r=>r.slug));
 N.total=N.ranked+N.marked+N.aside;
 const RP=window.replayRadar?window.replayRadar(D):{ok:false,errors:["replay.js did not load"]};
-const MK=window.markerStudy?window.markerStudy(D.snapshot):{ok:false,errors:["marker.js did not load"]};
-const SIM=new Map();
-if(MK.ok){MK.cv.rows.forEach(x=>SIM.set(x.slug,x.p));}
-$("#snap").textContent="Snapshot "+D.as_of+" · "+N.total+" protocols";
-const PART=[[N.ranked,"ranked","board","#59dec0"],[N.marked,"marked","records","#92beed"],[N.aside,"set aside","aside","#ffac84"]];
-const line='<p class=splitnote><span class=star>★</span> Watchlist · ! Review flags · Rank P10–90 across '+(R[0]?R[0].refit.rank_band.reps:120)+' refits</p>';
+$("#snap").textContent="Snapshot "+D.as_of+" · "+(D.snapshot?D.snapshot.protocols.length:N.total)+" protocols";
+const PART=[[N.ranked,"candidates","board","#59dec0"],[N.marked,"marked","records","#92beed"],[N.aside,"set aside","aside","#ffac84"]];
 $("#split").innerHTML=PART.map(([n,label,go,color])=>'<button class=stat style="--c:'+color+'" data-go='+attr(go)+"><b>"+n+"</b><span>"+label+"</span></button>").join("")+
 "<div class=share aria-hidden=true>"+PART.map(([n,,,c])=>'<i style="flex:'+n+";background:"+c+'"></i>').join("")+"</div>";
-$(".mast-l").innerHTML+=line;
-const t=RP.tests,fam=t&&t.family.metrics,hits=t?t.forward.periods.reduce((a,p)=>a+p.hit,0)+"/"+t.forward.periods.reduce((a,p)=>a+p.test,0):"—";
-$("#heroside").innerHTML='<button class=iso data-go=model><b>Cap model</b> · '+(t?t.family.rows.length:'—')+' family rows, median error ×'+(fam?fam.full.med.toFixed(2):'—')+' vs ×'+(fam?fam.TVL.med.toFixed(2):'—')+' TVL · '+(t?t.forward.rows.length:'—')+' newer ×'+(t?t.forward.metrics.full.med.toFixed(2)+' vs ×'+t.forward.metrics.TVL.med.toFixed(2):'—')+' · '+hits+' band hits</button>'+
-'<button class=iso data-go=model><b>Record similarity</b> · five folds '+(MK.ok?MK.cv.n+' rows · AUC '+MK.cv.auc.toFixed(3)+' · Brier '+MK.cv.brier.toFixed(3)+' vs base '+MK.cv.baseBrier.toFixed(3):'unavailable')+' · a record score, not a launch chance</button>';
+const t=RP.tests,mk=MK.counts||{};
+const THEAD='<table class=mini><tr><th>Tests<th class=r>Full ×<th class=r>TVL ×<th class=r>Order hits</tr>';
+const rowM=(n,b)=>"<tr data-go=model><td>"+n+"<td class=r>"+b.full.med.toFixed(2)+"×<td class=r>"+b.TVL.med.toFixed(2)+"×<td class=r>"+b.full.wins+"/"+b.full.pairs;
+const tb=(t&&t.family)?THEAD+rowM("Family "+t.family.rows.length,t.family.metrics)+rowM("Newer "+t.forward.rows.length,t.forward.metrics)+"</table>":"<p class=warn>Replay errors</p>";
+const line2="<p class=dim>"+(RP.ok?"Repriced here":"Replay errors")+" · "+(RP.reps||120)+" refits · "+(mk.guarded||0)+" review (!) · identity "+(MK.ok?"checked":"not checked")+"</p>";
+const priced=mk.markedCap;
+const MODEL="1e7 × exp[Huber ridge on log TVL, chains, category] × G × M. G = √(1 + clip(7d, −50, 50)/100); M = clip(((180 + tracked days)/545)^0.2, 0.8, 1.2).";
+$("#heroside").innerHTML=tb+line2+'<p class=formula>'+MODEL+" "+priced+' priced rows → '+(t?t.family.rows.length:"—")+' after deduplication and category exclusions · folds keep a family on one side; not a backtest</p>';
 function verify(){
 const bad=[];
 if(!RP.ok||(RP.errors||[]).length)bad.push(...(RP.errors||["replay failed"]).slice(0,3).map(e=>"replay: "+e));
 const nv=Object.keys(RP.values||{}).length;
 if(nv!==N.ranked)bad.push("replay covers "+nv+" of "+N.ranked);
+if(R.some(r=>{const s=r.farm_steps,t=r.scenario.trial;return s.reduce((a,v)=>a+v.paper_ops,0)!==t.tx||Math.abs(s.reduce((a,v)=>a+v.paper_fee_usd,0)-t.tx*t.feeEach)>1e-6}))bad.push("trial totals");
 if(R.some(r=>(r.farm_steps||[]).length!==7))bad.push("a row without seven steps");
 if(R.some(r=>(r.farm_steps||[]).some(s=>!(s.minutes>0)||s.minutes!==Math.round(s.minutes)||s.cost_usd!==0||!s.text||!s.stop)))bad.push("a plan step with bad minutes, cost or text");
 const all=[...R,...EX];
@@ -46,11 +49,11 @@ if(!MK.ok)bad.push(...(MK.errors||["marker failed"]).slice(0,2).map(e=>"marker: 
 const box=$("#verify");
 box.className=bad.length?"verify bad":"verify";
 box.innerHTML=bad.length?"<b>Checks failed.</b> "+esc(bad.slice(0,3).join("; "))
-:N.ranked+" of "+N.ranked+" repriced here · "+R.reduce((a,r)=>a+r.farm_steps.length,0).toLocaleString("en-US")+" read-only steps · $0 · "+wl+"/"+SUM.watchlist+" watchlist + "+(N.ranked - wl)+" extended";
+:N.ranked+" of "+N.ranked+" repriced here · "+R.reduce((a,r)=>a+r.farm_steps.length,0).toLocaleString("en-US")+" read-only steps · $0 · "+wl+"/"+SUM.watchlist+" ★ watchlist + "+(N.ranked - wl)+" extended";
 return bad.length;
 }
 const SEL=[["#f-cat","cat"],["#f-chain","chain"],["#f-list","list"],["#f-dec","dec"]];
-const CLEAR={q:"",cat:"",chain:"",list:"",dec:"",peers:false,guard:false,key:"rank",dir:1};
+const CLEAR={q:"",cat:"",chain:"",list:"",dec:"",peers:false,guard:"",key:"rank",dir:1};
 const state={...CLEAR};
 const opt=(v,label)=>"<option value="+attr(v)+">"+esc(label||v)+"</option>";
 const uniq=a=>[...new Set(a)].sort();
@@ -60,12 +63,13 @@ const MATCH={
 q:r=>(r.name+" "+r.slug+" "+(r.category||"")+" "+(r.chains||[]).join(" ")).toLowerCase().includes(state.q.toLowerCase()),
 cat:r=>(r.category||"(none)")===state.cat,chain:r=>(r.chains||[]).includes(state.chain),
 list:r=>!state.list||(state.list==="w"?r.on_watchlist:!r.on_watchlist),
-dec:r=>decOf(r)===state.dec,peers:r=>r.refit.category_peers>=3,guard:r=>!!guardOf(r),
+dec:r=>decOf(r)===state.dec,peers:r=>r.refit.category_peers>=3,
 };
 const KEYS=Object.keys(MATCH);
-const match=r=>KEYS.every(k=>!state[k]||MATCH[k](r));
-const KP={rank:r=>r.rank,name:r=>r.name.toLowerCase(),tvl:r=>r.raw.tvl_usd,c7:r=>r.raw.change_7d,days:r=>(r.age.status==="known"?r.age.days:null),val:r=>r.implied_value_usd,sim:r=>(SIM.has(r.slug)?SIM.get(r.slug):null),p10:r=>r.refit.rank_band.p10,top10:r=>r.refit.rank_band.top10,dec:decOf};
-const COLS=[["#","rank","n","Rank"],["Protocol","name","p","Protocol"],["TVL","tvl","r","TVL"],["7d","c7","r","7-day change"],["Days","days","r","Tracked days"],["Conditional cap","val","r","Conditional cap"],["Marker","sim","r","Marker similarity"],["Rank band","p10","r","Rank P10 to P90"],["Top 10","top10","r","Top-ten hits in 120 refits"],["Decision","dec","","Decision"]];
+const match=r=>KEYS.every(k=>!state[k]||MATCH[k](r))&&(!state.guard||(state.guard==="w"?MGUARD.has(r.slug):!MGUARD.has(r.slug)));
+const isFiltered=()=>KEYS.some(k=>state[k])||!!state.guard;
+const KP={rank:r=>r.rank,name:r=>r.name.toLowerCase(),tvl:r=>r.raw.tvl_usd,c7:r=>r.raw.change_7d,days:r=>(r.age.status==="known"?r.age.days:null),val:r=>r.implied_value_usd,peers:r=>r.refit.category_peers,p10:r=>r.refit.rank_band.p10,top10:r=>r.refit.rank_band.top10,dec:decOf};
+const COLS=[["#","rank","n","Rank"],["Protocol","name","p","Protocol"],["TVL","tvl","r","TVL"],["7d","c7","r","7-day change"],["Days","days","r","Tracked days"],["Conditional cap","val","r","Conditional cap"],["Peers","peers","r","Comparable rows in the same category"],["Rank band","p10","r","Rank P10 to P90"],["Top 10","top10","r","Top-ten hits in 120 refits"],["Decision","dec","","Decision"]];
 const sorted=l=>l.slice().sort((a,b)=>{const f=KP[state.key],x=f(a),y=f(b);if(x==null&&y==null)return a.rank - b.rank;if(x==null)return 1;if(y==null)return -1;return x<y?-state.dir:x>y?state.dir:a.rank - b.rank;});
 const COLS_W=[4,21.75,8,8.25,6,14,8,10,9,11];
 $("#grid").insertAdjacentHTML("afterbegin","<colgroup>"+COLS_W.map(w=>`<col style="width:${w}%">`).join("")+"</colgroup>");
@@ -75,15 +79,15 @@ $("#head").innerHTML="<tr>"+COLS.map(([label,k,c,full])=>"<th class="+attr(c)+(s
 function tags(r){const ch=r.chains||[];
 return"<b>"+esc(r.name)+(r.on_watchlist?' <span class=star>★</span>':"")+(guardOf(r)?' <span class=recheck title='+attr(guardOf(r))+'>!</span>':"")+"</b><span>"+esc(r.category||"no category")+" · "+esc(ch[0]||"—")+(ch.length>1?"+"+(ch.length - 1):"")+"</span>";}
 const rowHtml=r=>{
-const b=r.refit.rank_band,w=Math.max(2,Math.round((r.implied_value_usd/TOP)*100)),sim=SIM.get(r.slug);
+const b=r.refit.rank_band,w=Math.max(2,Math.round((r.implied_value_usd/TOP)*100));
 return"<tr data-slug="+attr(r.slug)+" tabindex=0"+(r.slug===sel?' aria-selected="true" class="sel"':"")+">"+
-`<td class=n>${r.rank}</td><td class=p title="${attr(r.name+" · "+(r.chains || []).join(", "))}">`+tags(r)+"</td>"+
+`<td class=n>${r.rank}</td><td class=p title=${attr(r.name+" · "+(r.chains||[]).join(", "))}>`+tags(r)+"</td>"+
 "<td class=r>"+short(r.raw.tvl_usd)+"</td><td class='r "+(r.raw.change_7d>0?"pos":r.raw.change_7d<0?"neg":"")+"'>"+pct(r.raw.change_7d)+"</td>"+
 "<td class=r>"+(r.age.status==="known"?Math.round(r.age.days):"—")+"</td>"+
 "<td class=r><span class=bar2><i style='width:"+w+"%'></i></span>"+usd(r.implied_value_usd)+"</td>"+
-"<td class=r>"+(sim==null?"—":(sim*100).toFixed(0)+"%")+"</td>"+
+"<td class=\"r\"><span class=\"pc\" data-few=\""+(r.refit.category_peers<3)+"\">"+r.refit.category_peers+"</span></td>"+
 "<td class=r>"+b.p10+"–"+b.p90+"</td><td class=r>"+b.top10+"/"+b.reps+"</td>"+
-"<td><span class=\"tag t-"+esc(decOf(r))+"\">"+esc(decOf(r))+"</span></td></tr>";
+"<td><span class=\"tag t-"+esc(decOf(r))+"\">"+esc(decOf(r))+"</span></tr>";
 };
 var current=[],sel=null;
 function stress(){
@@ -111,10 +115,10 @@ $("#empty").hidden=current.length>0;
 $("#empty").textContent="No row matches. Reset clears the filters.";
 stress();
 $("#count").innerHTML="<b>"+current.length+"</b> of "+N.ranked+" shown";
-const on=KEYS.some(k=>state[k]),bar=$("#fbar");
+const on=isFiltered(),bar=$("#fbar");
 if(!on){bar.hidden=true;bar.innerHTML="";}
 else{
-const wl=current.filter(r=>r.on_watchlist).length,g=current.filter(r=>guardOf(r)).length,m=med(current.map(r=>r.implied_value_usd)),cnt={};
+const wl=current.filter(r=>r.on_watchlist).length,g=current.filter(r=>MGUARD.has(r.slug)).length,m=med(current.map(r=>r.implied_value_usd)),cnt={};
 current.forEach(r=>{cnt[decOf(r)]=(cnt[decOf(r)]||0)+1;});
 bar.hidden=false;
 bar.innerHTML="<b>"+current.length+"</b> matching · median "+usd(m)+" · "+wl+" watchlist · "+g+" guarded<span class=cmp>"+Object.keys(cnt).sort().map(k=>k+" "+cnt[k]).join(" · ")+"</span>";
@@ -125,44 +129,38 @@ if(focus&&current.some(r=>r.slug===focus.dataset.slug)){const el2=$('[data-slug=
 function reset(){
 Object.assign(state,CLEAR);
 $("#q").value="";SEL.forEach(([s])=>{$(s).value="";});
-$("#f-peers").setAttribute("aria-pressed","false");$("#f-guard").checked=false;
+$("#f-peers").setAttribute("aria-pressed","false");$("#f-guard").value="";
 dropPick="";dropPinned=false;sel=null;
 head();render();$("#q").focus();
 }
 const svg=(w,h,body,label)=>`<svg viewBox="0 0 ${w} ${h}" class=chart role=img aria-label=${attr(label)}>${body}</svg>`;
-const tick=v=>(v>=1e9?(v/ 1e9).toPrecision(3)+"B" : v >= 1e6 ? (v /1e6).toPrecision(3)+"M":(v/ 1e3).toPrecision(3)+"K");
 function scatter(rows){
-const W=380,H=210,L0=42,Rr=26,T=10,B=24,lg=v=>Math.log10(Math.max(1,v));
-const pts=rows.filter(r=>SIM.has(r.slug));
-if(!pts.length)return'<p class="dim">No row here carries a similarity score.</p>';
-const ys=pts.map(r=>lg(r.implied_value_usd)),y0=Math.min(...ys)- 0.1,y1=Math.max(...ys)+0.1;
-const px=v=>L0+v*(W - L0 - Rr),py=v=>H - B -((v - y0)/(y1 - y0))*(H - T - B);
+const ticks=(lo,hi)=>{const t=[];for(let k=Math.ceil(lo);k<=Math.floor(hi);k++)t.push(k);return t;};
+const W=380,H=232,L0=46,Rr=18,T=22,B=30,pts=rows.filter(r=>r.raw.tvl_usd>0&&r.implied_value_usd>0);
+if(!pts.length)return"<p class=dim>Nothing to plot.</p>";
+const lg=v=>Math.log10(Math.max(1,v)),xs=pts.map(r=>lg(r.raw.tvl_usd)),ys=pts.map(r=>lg(r.implied_value_usd));
+const x0=Math.floor(Math.min(...xs)),x1=Math.ceil(Math.max(...xs)),y0=Math.floor(Math.min(...ys)),y1=Math.ceil(Math.max(...ys));
+const px=v=>L0+((v-x0)/(x1-x0||1))*(W-L0-Rr),py=v=>H-B-((v-y0)/(y1-y0||1))*(H-T-B);
+const money=v=>'$'+(v>=9e8?(v/1e9).toFixed(0)+'B':v>=9e5?(v/1e6).toFixed(0)+'M':(v/1e3).toFixed(0)+'K');
 let s="";
-for(let i=0;i<=4;i++){
-const v=i/ 4, x = px(v).toFixed(1);
-s+=`<line x1="${x}" y1="${T}" x2="${x}" y2="${H - B}" stroke="#e7e1d3"/><text x="${x}" y="${H - B+12}" font-size=10 text-anchor=middle fill="#5c6b70">${(v * 100).toFixed(0)}%</text>`;
-}
-for(let v=Math.ceil(2*y0)/2;v<=y1;v+=0.5){
-const y=py(v).toFixed(1);
-s+=`<line x1="${L0}" y1="${y}" x2="${W - Rr}" y2="${y}" stroke="#e7e1d3"/><text x="${L0 - 4}" y="${+y+3}" font-size=10 text-anchor=end fill="#5c6b70">$${tick(10 ** v)}</text>`;
-}
-for(const r of pts){
-const on=r.slug===sel,p=SIM.get(r.slug),cx=px(p).toFixed(1),cy=py(lg(r.implied_value_usd)).toFixed(1);
-s+=`<circle cx="${cx}" cy="${cy}" r="${on ? 5 : 2.6}" fill="${r.on_watchlist ? "#b8820c" : "#0f7d6e"}" fill-opacity="${on ? 1 : 0.55}" stroke="${on ? "#08222f" : "none"}" stroke-width="1.4" data-point=${attr(r.slug)}><title>${esc(r.name)}: similarity ${(p * 100).toFixed(0)}%, cap ${usd(r.implied_value_usd)}</title></circle>`;
-}
-return svg(W,H,s,"Similarity against conditional cap")+'<p class=legend><i></i>extended <i class=g></i>watchlist · x similarity, y log cap</p>';
-}
+ticks(x0,x1).forEach(v=>{s+='<line class=gl x1='+px(v).toFixed(1)+' y1='+T+' x2='+px(v).toFixed(1)+' y2='+(H-B)+' />';s+='<text class=tk x='+px(v).toFixed(1)+' y='+(H-B+14)+' text-anchor=middle>'+money(Math.pow(10,v))+'</text>';});
+ticks(y0,y1).forEach(v=>{s+='<line class=gl x1='+L0+' y1='+py(v).toFixed(1)+' x2='+(W-Rr)+' y2='+py(v).toFixed(1)+' />';s+='<text class=tk x=2 y='+py(v).toFixed(1)+'>'+money(Math.pow(10,v))+'</text>';});
+const e0=Math.max(x0,y0),e1=Math.min(x1,y1);
+s+='<line class=eq x1='+px(e0).toFixed(1)+' y1='+py(e0).toFixed(1)+' x2='+px(e1).toFixed(1)+' y2='+py(e1).toFixed(1)+' />';
+pts.forEach(r=>{const on=r.slug===sel;
+s+='<circle class="pt'+(on?' on':'')+'" data-point='+attr(r.slug)+' cx='+px(lg(r.raw.tvl_usd)).toFixed(1)+' cy='+py(lg(r.implied_value_usd)).toFixed(1)+' r='+(on?5:3)+'><title>'+esc(r.name+' · TVL '+short(r.raw.tvl_usd)+' · cap '+usd(r.implied_value_usd))+'</title></circle>';});
+return svg(W,H,s,"TVL against conditional cap, both log scaled");}
 function bands(rows){
 const list=rows.slice(0,8),W=380,rowH=20,T=8,B=18,L0=118,Rr=26;
 const H=T+list.length*rowH+B,top=N.ranked+1,px=v=>L0+(Math.max(0,Math.min(top,v))/ top) * (W - L0 - Rr);
 let s="";
 for(let i=1;i<=3;i++){
 const v=Math.round((top*i)/4),x=px(v).toFixed(1);
-s+=`<line x1="${x}" y1="${T}" x2="${x}" y2="${H - B}" stroke="#e7e1d3"/><text x="${x}" y="${H - B+12}" font-size=10 text-anchor=middle fill="#5c6b70">#${v}</text>`;
+s+=`<line x1="${x}" y1="${T}" x2="${x}" y2="${H - B}" stroke="#e7e1d3" /><text x="${x}" y="${H - B+12}" font-size=10 text-anchor=middle fill="#5c6b70">#${v}</text>`;
 }
 list.forEach((r,i)=>{
 const y=T+i*rowH+rowH/2,b=r.refit.rank_band,on=r.slug===sel;
-s+=`<text x=0 y="${y+3}" font-size=10 fill="${on ? "#0b2a3a" : "#3b4a4e"}">${esc(r.name.slice(0, 18))}</text><line x1="${px(b.p10).toFixed(1)}" y1="${y}" x2="${px(b.p90).toFixed(1)}" y2="${y}" stroke="#7fb3aa" stroke-width=3 stroke-linecap="round"/><circle cx="${px(r.rank).toFixed(1)}" cy="${y}" r="2.6" fill="#b8820c" data-point=${attr(r.slug)}><title>${esc(r.name)}: #${b.p10}–#${b.p90} of ${b.reps} refits</title></circle>`;
+s+=`<text x=0 y="${y+3}" font-size=10 fill="${on ? "#0b2a3a" : "#3b4a4e"}">${esc(r.name.slice(0, 18))}</text><line x1="${px(b.p10).toFixed(1)}" y1="${y}" x2="${px(b.p90).toFixed(1)}" y2="${y}" stroke="#7fb3aa" stroke-width=3 stroke-linecap="round" /><circle cx="${px(r.rank).toFixed(1)}" cy="${y}" r="2.6" fill="#b8820c" data-point=${attr(r.slug)}><title>${esc(r.name)}: #${b.p10}–#${b.p90} of ${b.reps} refits</title></circle>`;
 });
 return svg(W,H,s,"Rank bands over resampled refits")+"<p class=legend>P10–P90 over "+(rows[0]?rows[0].refit.rank_band.reps:120)+" refits · the dot is the board rank</p>";
 }
@@ -179,58 +177,50 @@ for(const s of pool){const p=D.snapshot.protocols.find(q=>q.slug===s);if(!p||!(p
 return best||"";
 }
 function panel(){
-const r=current.find(x=>x.slug===sel)||null,filtered=KEYS.some(k=>state[k]);
-let h="<h3>"+(filtered?"Rank bands · "+current.length+" rows":"Similarity vs conditional cap")+"</h3>"+(current.length?(filtered?bands(current):scatter(current)):'<p class="dim">Nothing to plot.</p>');
+const r=current.find(x=>x.slug===sel)||null,filtered=isFiltered();
+let h="<h3>"+(filtered?"Rank bands · "+current.length+" rows":"TVL (x) vs cap (y) · log $ · dashed = parity")+"</h3>"+(current.length?(filtered?bands(current):scatter(current)):"<p class=dim>Nothing to plot.</p>");
 if(r){
-const sc=r.scenario||{},p=SIM.get(r.slug),b=r.refit.rank_band;
+const sc=r.scenario||{},b=r.refit.rank_band,as=sc.assumptions||{};
 dropPick=dropPinned?dropPick:defaultDrop(r);
-h+='<div class=pick><div class=pk><b>'+esc(r.name)+'</b><span class="tag t-'+esc(decOf(r))+'">'+esc(decOf(r))+'</span><button class=btn data-open="'+esc(r.slug)+'">Open</button></div>'+
-"<p>"+usd2(r.implied_value_usd)+" · rank #"+r.rank+" · bands #"+b.p10+"–#"+b.p90+" of "+b.reps+" refits"+(p==null?"":" · similarity "+(p*100).toFixed(0)+"%")+"</p>"+
-'<p class="dim">'+esc(sc.decision_reason||"")+"</p>"+(guardOf(r)?'<p class=warn>'+esc(guardOf(r))+"</p>":"")+
-'<p class="dim">Break-even '+usd2(sc.break_even_usd)+" over "+((sc.assumptions||{}).simulated_days||30)+" paper days; nothing is paid.</p>";
+h+=`<div class=pick><div class=pk><b>${esc(r.name)}</b><span class="tag t-${esc(decOf(r))}">${esc(decOf(r))}</span><button class=btn data-open=${attr(r.slug)}>Open</button></div>`;
+const fx=r.refit.factors||{},cap=r.implied_value_usd;
+h+="<p>#"+r.rank+" · Category peers "+r.refit.category_peers+" · Rank band (P10–90) #"+b.p10+"–"+b.p90+"</p>";
+h+="<p>Base "+usd(fx.base_value)+" × G "+Number(fx.g).toFixed(4)+" × M "+Number(fx.m).toFixed(4)+" ≈ "+usd(cap)+"</p>";
+h+="<p class=dim>Why: "+esc(sc.decision_reason||"—")+"</p>";
+if(MGUARD.has(r.slug))h+="<p class=warn>"+esc(guardOf(r))+"</p>";
+h+="<p class=dim>"+(r.farm_steps||[]).reduce((x,y)=>x+y.minutes,0)+" min of study · "+usd2(as.simulated_capital_usd||0)+" paper capital · "+usd2(sc.break_even_usd)+" break-even; nothing is paid.</p>";
 const alt=dropPick?dropFit(dropPick):{ok:false};
-h+="<h4>Remove one training row</h4>";
-if(alt.ok){
-const rows=[r].concat(current.filter(x=>x.slug!==r.slug).slice(0,2));
-h+='<p class="dim">Without <b>'+esc(dropPick)+"</b> ("+(dropPinned?"picked by hand":r.refit.category_peers>0?"closest TVL peer in "+esc(r.category||"any category"):"no same-category row, so the closest TVL overall")+"):</p><table class=tbl><tr><th>Row<th class=r>Now<th class=r>Without<th class=r>Rank</tr>"+
-rows.map(x=>"<tr><td>"+esc(x.name)+"<td class=r>"+usd(x.implied_value_usd)+"<td class=r>"+usd(alt.values[x.slug])+"<td class=r>#"+x.rank+"→#"+(alt.ranks[x.slug]||"—")+"</tr>").join("")+"</table>"+
-'<label class=pick2>Another: <select id=drop-pick>'+DROPS.map(s=>"<option"+(s===dropPick?" selected":"")+">"+esc(s)+"</option>").join("")+"</select></label>";
-}else h+='<p class=warn>The removal refit did not load.</p>';
+if(alt.ok&&alt.values[r.slug]!=null){
+h+="<p>Without <select id=drop-pick>"+DROPS.map(s=>"<option"+(s===dropPick?" selected":"")+">"+esc(s)+"</option>").join("")+"</select> → <b>"+usd(alt.values[r.slug])+"</b> · #"+(alt.ranks[r.slug]||"—")+"</p>";
+}else h+="<p class=warn>The removal refit did not load.</p>";
 h+="</div>";
 }
 $("#panel").innerHTML=h;
 const dp=$("#drop-pick");
 if(dp)dp.onchange=e=>{dropPick=e.target.value;dropPinned=true;panel();};
 }
-const CELL=(heads,vals)=>heads.map((h,j)=>(h[0]==='>'?'<td class=r>':'<td>')+vals[j]).join('');
-const table=(heads,rows,cls)=>'<div class=scroll><table class="tbl '+(cls||'')+'"><thead><tr>'+heads.map(h=>h[0]==='>'?'<th class=r>'+esc(h.slice(1)):'<th>'+esc(h)).join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+CELL(heads,r)).join('')+'</tr></tbody></table></div>';
-const MKEY=[["full","Full"],["noG","No 7d"],["noM","No age"],["noGM","Neither"],["TVL","TVL only"]];
-const pctf=v=>(v==null||!isFinite(v)?'—':(v*100).toFixed(1)+'%');
-const MHEADS=['Model','>Median ×','>Mean |ln|','>Within 3×'];
-const mrows=b=>MKEY.map(([k,n])=>[esc(n),b.metrics[k].med.toFixed(2)+'×',b.metrics[k].mean.toFixed(3),b.metrics[k].within+'/'+b.metrics[k].vn]);
-const CHEADS=['Protocol','>Actual','>Full','>TVL only','>Fold','>Train'];
-const crows=b=>b.rows.map(x=>[esc(x.slug),usd(x.actual),usd(x.full),usd(x.TVL),x.fold==null?'—':x.fold,x.train]);
-const SIMC=x=>[esc(x.slug),esc(x.group||'—'),x.fold==null?'—':x.fold,x.y,pctf(x.p),pctf(x.base)];
-const SHEADS=['slug','Group','>Fold','>Label','>Predicted','>Base'];
-const srows=rows=>rows.map(SIMC);
-const fold=(title,tb)=>'<details><summary>'+esc(title)+'</summary>'+tb+'</details>';
+const table=(heads,rows,cls)=>'<div class=scroll><table class="tbl '+(cls||'')+'"><thead><tr>'+heads.map(h=>h[0]==='>'?'<th class=r>'+esc(h.slice(1)):'<th>'+esc(h)).join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map((v,j)=>heads[j]&&heads[j][0]==='>'?'<td class=r>'+v:'<td>'+v).join('')+'</tr>').join('')+'</tbody></table></div>';
+const fold=(title,tb)=>"<details><summary>"+esc(title)+"</summary>"+tb+"</details>";
 function renderModelPage(){
 const t=RP.tests;
-if(!t)return'<h2>Model tests</h2><p class=warn>The replay reported errors, so the model tests cannot run.</p>';
-const sim=MK.ok?'<section class=card><h3>Record similarity</h3><p>How much a record looks like marked records (a Gecko id or symbol; a bare cap does not count). Folds keep each family and shared symbol together, all in one snapshot.</p>'+
-table(['Check','>Rows','>Positive','>AUC','>Brier','>Baseline'],[[MK.cv,'Five folds'],[MK.time,'Dated from '+esc(MK.time.cut||'—')+', train '+(MK.time.trainN||0)]].map(([x,n])=>[n,x.n,x.pos,x.auc.toFixed(3),x.brier.toFixed(3),x.baseBrier.toFixed(3)]))+
-'<h4>Calibration</h4>'+table(['>Bin','>Rows','>Predicted','>Actual'],MK.cv.bins.map(b=>[(b.bin*20)+'–'+(b.bin*20+20)+'%',b.n,pctf(b.meanP),pctf(b.rate)]))+'</section>'
-:'<section class=card><h3>Record similarity</h3><p class=warn>Errors: '+esc((MK.errors||[]).slice(0,2).join('; '))+'</p></section>';
-return'<h2>Model tests</h2><div class=two><div>'+
-'<section class=card><h3>Cap model</h3><p>A Huber ridge on log TVL, chains and category, times a 7-day factor G and an age factor M. G and M are exploratory, not fitted, and this is not a backtest.</p>'+
-'<p><b>Family fold.</b> '+t.family.rows.length+' rows hold out in five buckets; no family sits on both sides.</p>'+table(MHEADS,mrows(t.family))+
-'<p class=dim>Full has the lowest mean log error; its median need not win, since dropping a factor can help there and hurt the tail. TVL only is the naive baseline: row TVL times the training median cap per TVL.</p>'+
-'<p><b>Dated blocks.</b> '+t.forward.rows.length+' rows cut on their own listing dates; each block trains only on strictly earlier rows and never on its own families, a same-snapshot grouping, not a forecast.</p>'+table(MHEADS,mrows(t.forward))+
-'<p>Band hits '+t.forward.periods.map(p=>p.hit+'/'+p.test).join(' · ')+' per block, each fitted on its own training rows. Family band ×'+t.factor.toFixed(2)+': 80th percentile of |log error|, a spread, not a confidence interval.</p>'+
-'</section></div>'+sim+'</div>'+
-'<h3>Row-by-row results</h3>'+fold('Family fold · '+t.family.rows.length,table(CHEADS,crows(t.family),'tiny'))+
-fold('Dated blocks · '+t.forward.rows.length,table(CHEADS,crows(t.forward),'tiny'))+
-(MK.ok?fold('Five folds · '+MK.cv.rows.length,table(SHEADS,srows(MK.cv.rows),'tiny'))+fold('Dated split · '+MK.time.n,table(SHEADS,srows(MK.time.rows||[]),'tiny')):'');
+if(!t)return"<h2>Model tests</h2><p class=warn>The replay reported errors, so the model tests cannot run.</p>";
+const mk=MK.counts||{},kinds=mk.kinds||{};
+const MKX=[["Full","full"],["No G","noG"],["No M","noM"],["No G, no M","noGM"],["TVL only","TVL"]];
+const CHEADS=['Model','>Family ×','>Family wins/pairs','>Newer ×','>Newer wins/pairs'];
+const rows=MKX.map(([n,k])=>[esc(n),t.family.metrics[k].med.toFixed(2)+"×",t.family.metrics[k].wins+"/"+t.family.metrics[k].pairs,t.forward.metrics[k].med.toFixed(2)+"×",t.forward.metrics[k].wins+"/"+t.forward.metrics[k].pairs]);
+const shape=ASIDE.slice(0,6).map(x=>x.slug+" ("+x.kind+")").join(", ");
+const worst=t.family.rows.slice().sort((x,y)=>Math.abs(Math.log(y.full/y.actual))-Math.abs(Math.log(x.full/x.actual))).slice(0,3).map(x=>x.slug+" ×"+Math.exp(Math.abs(Math.log(x.full/x.actual))).toFixed(1)).join(", ");
+const sib=(MK.triggers||[]).slice(0,6).join(", ");
+const L1="<section class=card><h3>Cap model</h3><p>"+MODEL+"</p>"+table(CHEADS,rows)+"<p class=dim>Median error factor per row: lower is better. Family and Newer are same-snapshot groupings, not a backtest; wins are within-fold order hits over pairs with different caps. TVL only: row TVL times the training median cap per TVL.</p></section>";
+const RHEADS=["Row","Fold","Train","Actual","Full","TVL"];
+const RC=x=>[esc(x.slug),x.fold,x.train,usd(x.actual),usd(x.full),usd(x.TVL)];
+const L2=fold("Family fold · "+t.family.rows.length,table(RHEADS,t.family.rows.map(RC),"tiny"))+fold("Newer blocks · "+t.forward.rows.length,table(RHEADS,t.forward.rows.map(RC),"tiny"));
+const IDK=Object.keys(kinds).map(k=>k+" "+kinds[k]).join(" · ");
+const RTXT=(D.snapshot?D.snapshot.protocols.length:0)+" protocols → "+R.length+" candidates, "+(mk.marked||0)+" marked ("+(mk.markedCap||0)+" with a positive cap, "+((mk.marked||0)-(mk.markedCap||0))+" without), "+(mk.aside||0)+" set aside; "+(mk.guarded||0)+" review, "+(mk.siblings||0)+" prefix matches.";
+const TTR="Training: "+(mk.markedCap||0)+" marked rows with a positive cap and TVL, ranked by TVL and deduplicated by Gecko id or symbol, excluding bridges, Liquid Staking, Liquid Restaking, Restaked BTC and CEX → "+(t?t.family.rows.length:"—")+" held out in five family folds.";
+const R1="<section class=card><h3>Identity screen</h3><p>"+RTXT+"</p><p class=dim>All groups by kind: "+IDK+"</p><p class=dim>Examples: "+esc(shape||"—")+"</p>"+"<p>"+TTR+"</p><p class=dim>Shared first word is a review lead only, never proof of one asset: "+esc(sib||"—")+"</p><p class=dim>Absence of a marker does not prove token status.</p></section>";
+const R2="<section class=card><h3>Error examples</h3><p class=dim>Largest family errors: "+esc(worst||"—")+"</p><p class=dim>Band hits per newer block: "+t.forward.periods.map(p=>p.hit+"/"+p.test).join(" · ")+". Family band ×"+t.factor.toFixed(2)+": the 80th percentile of family error multiples, a spread, not a confidence interval.</p></section>";
+return "<h2>Model tests</h2><div class=two><div>"+L1+L2+"</div><div>"+R1+R2+"</div></div>";
 }
 const REC_CELL=x=>[esc(x.name),esc(x.slug),esc(x.category||'—'),short(x.tvl_usd),esc(x.symbol||'—'),esc(x.gecko_id||'—'),x.mcap_usd>0?usd(x.mcap_usd):'—',esc(x.kind||'—'),esc(x.reason||'—')];
 function renderRecords(id,title,rows,lede){
@@ -257,8 +247,8 @@ $(".mast").hidden=name!=="board";
 $("#detail").hidden=true;
 if(name==="board")render();
 else if(name==="model")$("#model").innerHTML=renderModelPage();
-else if(name==="records")renderRecords("records","Token records",MARKED,"These "+MARKED.length+" rows already carry a token marker, so they are not candidates. A marker is what the snapshot says, not proof the token still trades.");
-else if(name==="aside")renderRecords("aside","Set aside",ASIDE,"These "+ASIDE.length+" rows were set aside by shape: a version, bridge, derivative or wrapper. This board's rule, not a verdict on the protocol.");
+else if(name==="records")renderRecords("records","Token records",MARKED,"Rows the snapshot marks with a token; a marker is a record, not a mint.");
+else if(name==="aside")renderRecords("aside","Set aside",ASIDE,"Rows set aside by shape: a version, bridge, derivative or wrapper line.");
 window.scrollTo(0,0);
 }
 const CO=RID.coefficients||{},ME=RID.means||{},SD=RID.sd||{};
@@ -286,9 +276,9 @@ function openRow(slug){
 const r=R.find(x=>x.slug===slug);
 if($('#detail').hidden&&r)backY=window.scrollY||0;
 if(!r)return;
-const band=r.refit.rank_band,sc=r.scenario||{},as=sc.assumptions||{},tr=sc.trial||{},sim=SIM.get(r.slug);
+const band=r.refit.rank_band,sc=r.scenario||{},as=sc.assumptions||{},tr=sc.trial||{};
 const days0=r.age.status==='known'?r.age.days:null,hit=hitOf(r),peers=r.refit.category_peers;
-const chainsAll=(r.chains||[]).join(', ')||'—',stepHtml=(r.farm_steps||[]).map(s=>'<li><p>'+esc(s.text)+'</p><div class=m><span>'+s.minutes+' min</span><span>$'+(s.cost_usd||0)+'</span><span class=ph>'+esc(s.phase)+'</span></div><p class=st>'+esc(s.stop)+'</p></li>').join('');
+const chainsAll=(r.chains||[]).join(', ')||'—',stepHtml=(r.farm_steps||[]).map(s=>'<li><p>'+esc(s.text)+'</p><div class=m><span>'+esc(s.day||s.phase||'Day 0')+'</span><span>'+(s.paper_ops||0)+' paper ops</span><span>'+usd2(s.paper_fee_usd||0)+' simulated</span><span>'+s.minutes+' min</span><span>$0 real</span></div><p class=st>'+esc(s.stop)+'</p></li>').join('');
 const comp=(r.refit.comparables||[]).map(c=>'<tr><td>'+esc(c.name)+'<td class=r>'+short(c.tvl_usd)+'<td class=r>'+(c.mcap_usd>0?usd(c.mcap_usd):'—')+'</tr>').join('');
 const box=(id,k)=>'<div class=o><span>'+k+'</span><b class=n id='+id+'>—</b></div>';
 const inp=(id,k,v)=>'<label class=f><span>'+esc(k)+'</span><input id="'+esc(id)+'" type=number step=any value="'+esc(v==null?"":v)+'" aria-label="'+esc(k)+'"></label>';
@@ -299,18 +289,18 @@ $('#detail').innerHTML='<div id=row>'+
 '<div class=big><div><span>Conditional cap</span><b>'+usd(r.implied_value_usd)+'</b><i>market cap if a token existed, at this record</i></div>'+
 '<div><span>TVL · 7d · Days</span><b>'+short(r.raw.tvl_usd)+' · '+pct(r.raw.change_7d)+' · '+(days0==null?'—':Math.round(days0)+'d')+'</b><i>snapshot '+esc(D.as_of)+'</i></div>'+
 '<div><span>Rank band</span><b>#'+band.p10+'–#'+band.p90+'</b><i>P10–P90 of '+band.reps+' refits · top 10 '+band.top10+' times</i></div>'+
-'<div><span>Marker similarity</span><b>'+(sim==null?'—':(sim*100).toFixed(0)+'%')+'</b><i>record similarity, not a launch probability</i></div>'+
+ '<div><span>Comparable rows</span><b>'+peers+'</b><i>same-category rows in the training set</i></div>'+
 '<div><span>Decision</span><b class="tag t-'+esc(decOf(r))+'">'+esc(decOf(r))+'</b><i>'+esc(sc.decision_reason||'')+'</i></div></div>'+
 (guardOf(r)?'<p class=warn>'+esc(guardOf(r))+'</p>':'')+
+'<p class=dim>Identity: '+(r.on_watchlist?'on the watchlist':'pre-token candidate')+' · '+peers+' same-category rows · '+(MGUARD.has(r.slug)?'review flag: '+esc(guardOf(r)):'no shape flag')+'</p>'+
 '<div class=two><div>'+
 '<div class=card><h2>What-if · same model, edited inputs</h2><div class=sim>'+inp('w-tvl','TVL',r.raw.tvl_usd)+inp('w-7d','7-day %',r.raw.change_7d)+inp('w-days','Days',days0)+'</div>'+
 '<div class="out three">'+box('w-val','Model value')+box('w-rank','Rank')+box('w-diff','vs board')+'</div>'+
 '<p class=dim id=w-fac></p><p class=warn id=w-warn></p><button class=btn id=w-reset>Reset inputs</button>'+
-'<p class=dim>'+peers+' same-category '+(peers===1?'peer':'peers')+' back this row.</p>'+
 (RP.tests?'<p class=dim>Empirical error band ×'+RP.tests.factor.toFixed(2)+': '+usd(r.implied_value_usd/RP.tests.factor)+' – '+usd(r.implied_value_usd*RP.tests.factor)+' (family-fold spread, not a confidence interval)</p>':'')+
 (hit?'<p class=dim>Most sensitive peer: removing <b>'+esc(hit.name)+'</b> gives '+usd(hit.value)+' at #'+(hit.rank||'—')+' ('+(hit.d>0?'largest':'no')+' absolute log shift over '+DROPS.length+' deletions)</p>':'')+
 '<details><summary>Formula and comparables</summary><p class=dim>value = 1e7 × exp(base) × G × M; base = intercept+size × '+CO.size.toFixed(4)+'+chains × '+CO.chains.toFixed(4)+'+category</p><table class=tbl><tr><th>Comparable<th class=r>TVL<th class=r>Cap</tr>'+comp+'</table></details></div>'+
-'<div class=card><h2>Paper trial · nothing is paid</h2><p class=dim>Original value '+usd(r.implied_value_usd)+' and TVL '+short(r.raw.tvl_usd)+'.</p><div class="sim four">'+inp('b-cap','Capital $',as.simulated_capital_usd)+inp('b-apr','Cost %/yr',as.annual_cost_pct)+inp('b-days','Days',as.simulated_days)+inp('b-fee',(tr.tx||1)+' × Fee $',(tr.feeEach||0))+inp('b-hour','Hourly $',as.hourly_rate_usd)+inp('b-pool','Reward pool % of cap',tr.poolPct)+inp('b-eligible','Eligible % of TVL',tr.eligiblePct)+'</div>'+
+'<div class=card><h2>Paper trial · nothing is paid</h2><div class="sim four">'+inp('b-cap','Capital $',as.simulated_capital_usd)+inp('b-apr','Cost %/yr',as.annual_cost_pct)+inp('b-days','Days',as.simulated_days)+inp('b-fee',(tr.tx||1)+' × Fee $',(tr.feeEach||0))+inp('b-hour','Hourly $',as.hourly_rate_usd)+inp('b-pool','Reward pool % of cap',tr.poolPct)+inp('b-eligible','Eligible % of TVL',tr.eligiblePct)+'</div>'+
 '<div class="out four">'+box('b-time','Time')+box('b-carry','Capital cost')+box('b-fees','Fees')+box('b-be','Break-even')+box('b-gross','Gross at pool')+box('b-net','Net at pool')+box('b-zero','Zero-reward loss')+box('b-share','Share')+box('b-need','Pool % needed')+'</div>'+
 `<p class=warn id=b-err></p><button class=btn id=b-reset>Reset trial</button><p class=dim>Cost = time + carry + fees. Gross = pool × capital / (capital + eligible TVL). Reward unknown. unit ${esc(tr.unit || "\u2014")} · check ${esc(tr.check || "\u2014")}</p></div>`+
 '</div><div><div class=card><h2>Seven read-only steps · '+(r.farm_steps||[]).reduce((x,s)=>x+s.minutes,0)+' min · $0</h2><ol class=steps>'+stepHtml+'</ol></div></div></div>'+
@@ -376,10 +366,10 @@ trial();
 $("#q").oninput=e=>{state.q=e.target.value;render();};
 SEL.forEach(([s,k])=>{$(s).onchange=e=>{state[k]=e.target.value;render();};});
 $("#f-peers").onclick=()=>{state.peers=!state.peers;$("#f-peers").setAttribute("aria-pressed",String(state.peers));render();};
-$("#f-guard").onchange=e=>{state.guard=e.target.checked;render();};
+$("#f-guard").onchange=e=>{state.guard=e.target.value;render();};
 $("#reset").onclick=reset;
 $("#export").onclick=()=>{
-const data={as_of:D.as_of,source:"data.js snapshot",groups:N,filters:state,rows:current.map(r=>({slug:r.slug,name:r.name,category:r.category,chains:r.chains,rank:r.rank,value_usd:r.implied_value_usd,marker_similarity:SIM.has(r.slug)?SIM.get(r.slug):null,decision:decOf(r),guard:guardOf(r),rank_band:r.refit.rank_band,peers:r.refit.category_peers,trial:(r.scenario||{}).trial||null,assumptions:(r.scenario||{}).assumptions||null,plan:r.farm_steps||[]}))};
+const data={as_of:D.as_of,source:"data.js snapshot",groups:N,filters:state,rows:current.map(r=>({slug:r.slug,name:r.name,category:r.category,chains:r.chains,rank:r.rank,value_usd:r.implied_value_usd,decision:decOf(r),guard:guardOf(r),rank_band:r.refit.rank_band,peers:r.refit.category_peers,trial:(r.scenario||{}).trial||null,assumptions:(r.scenario||{}).assumptions||null,plan:r.farm_steps||[]}))};
 const a=document.createElement("a");
 a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:"application/json"}));
 a.download="tideline-"+D.as_of+".json";

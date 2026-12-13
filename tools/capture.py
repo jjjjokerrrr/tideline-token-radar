@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture the three Tideline screenshots from a real build, offline.
+"""Capture the four Tideline screenshots from a real build, offline.
 
     python tools/capture.py --input <snapshot.json> [--out screenshots]
 
@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
-SHOTS = [("1-board.png", "board"), ("2-detail.png", "detail"), ("3-filtered.png", "filtered")]
+SHOTS = [("1-board.png", "board"), ("2-detail.png", "detail"), ("3-filtered.png", "filtered"), ("4-audit.png", "model")]
 MAX_BYTES = 512 * 1024
 
 
@@ -216,6 +216,29 @@ def main():
                 page.wait_for_timeout(150)
                 page.screenshot(path=str(outdir / "3-filtered.png"))
                 print("capture: basis trading rows:", count, "| filter bar:", bar.replace(chr(10), " ")[:120])
+                # 4. Model tests: the comparison table, then the opened Newer blocks fold
+                page.click(".tabs [data-view=model]")
+                page.wait_for_selector("#model table", timeout=5000)
+                models = page.eval_on_selector_all("#model .card table tbody tr", "els => els.length")
+                if models != 5:
+                    sys.exit(f"capture: the comparison table shows {models} model rows, expected exactly 5")
+                folds = page.query_selector_all("#model details")
+                if len(folds) < 2:
+                    sys.exit(f"capture: the model page shows {len(folds)} folds, expected at least 2")
+                folds[1].query_selector("summary").click()
+                page.wait_for_timeout(200)
+                settle(page)
+                counts = page.eval_on_selector_all("#model details tbody", "els => els.map(d => d.rows.length)")
+                if len(counts) < 2 or counts[0] != 90 or counts[1] != 34:
+                    sys.exit(f"capture: the folds hold {counts}, expected 90 and 34 rows")
+                text = page.inner_text("#model")
+                for bad_word in ("NaN", "undefined"):
+                    if bad_word in text:
+                        sys.exit(f"capture: the model page shows {bad_word!r}")
+                page.mouse.move(1438, 900)
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(outdir / "4-audit.png"))
+                print("capture: model rows:", models, "| fold rows:", counts)
             finally:
                 browser.close()
 
@@ -227,7 +250,7 @@ def main():
         if size >= MAX_BYTES:
             sys.exit(f"capture: {name} is {size} bytes, over the {MAX_BYTES} cap")
         print(f"capture: {p.name} written to {outdir} ({size} bytes)")
-    print("capture: three screenshots written, the page reported no errors")
+    print("capture: four screenshots written, the page reported no errors")
     return 0
 
 
