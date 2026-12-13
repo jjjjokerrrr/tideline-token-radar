@@ -3,7 +3,7 @@
 <link rel=stylesheet href=app.css></head><body>
 <header class=bar><div class=barin>
 <span class=logo><svg width=26 height=18 viewBox="0 0 26 18" aria-hidden=true fill=none stroke=#84edcf stroke-width=1.6 stroke-linecap=round><path d="M1 5c3-3 5 3 8 0s5 3 8 0 5 3 8 0M1 9c3-3 5 3 8 0s5 3 8 0 5 3 8 0M1 13c3-3 5 3 8 0s5 3 8 0 5 3 8 0"/></svg>Tideline</span>
-<nav class=nav aria-label=Sections><button class=tab data-page=board aria-current=page>Radar</button><button class=tab data-page=model>Model checks</button><button class=tab data-page=records>Records</button><button class=tab data-page=tour>Scenarios</button></nav>
+<nav class=nav aria-label=Sections><button class=tab data-page=board aria-current=page>Radar</button><button class=tab data-page=model>Model checks</button><button class=tab data-page=records>Records</button></nav>
 <span class=offline><i aria-hidden=true></i>Offline</span><span class=asof id=asof></span>
 </div></header>
 <main id=main><section id=board>
@@ -17,7 +17,7 @@
 <button id=clear>Clear</button><button id=export>Export</button><span id=count class=count></span>
 </div>
 <div class=pool><label for=pool>Assumed pool</label><input id=pool type=range min=0 max=10 step=0.1 value=1 aria-label="Assumed pool, percent of conditional value">
-<b id=poolv>1%</b><span id=stats class=stats></span><button id=reset class=tog>Reset scenario</button></div>
+<b id=poolv>1%</b><button id=mode class=tog aria-pressed=false>Values → Paper test</button><span id=stats class=stats></span><button id=reset class=tog>Reset scenario</button></div>
 <div class=split><div class=tablecol><table class=grid id=grid><thead id=head></thead><tbody id=body></tbody></table></div><aside id=side class=side></aside></div>
 <p class="empty" id=empty hidden>No row matches. Clear the filters to see all 207 candidates.</p>
 <button class=up id=up hidden>Back to top</button>

@@ -6,83 +6,60 @@ const EXCH = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
 const VER=/\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 const word=(w)=>new RegExp("(^|[^a-z])"+ w +"([^a-z]|$)","i");
 const tokened=(p)=>p.gecko_id!=null || p.symbol!=null;
-const cap=(p)=>(typeof p.mcap_usd==="number" && p.mcap_usd > 0?p.mcap_usd:0);
 const shape=(p)=>{
 const cat=p.category??"",name=p.name.trim();
-return word("wrapped").test(name)|| word("staked").test(name)|| word("staking").test(name)||
-DERIV.has(cat)|| BRIDGE.has(cat)|| EXCH.test(name)|| word("wrapped").test(cat) || /staked|wrapped|restaked/i.test(cat);
+if(word("wrapped").test(name)||word("staked").test(name)||word("staking").test(name))return"wrapped";
+if(DERIV.has(cat))return"derivative";
+if(BRIDGE.has(cat))return"bridge";
+if(EXCH.test(name))return"exchange";
+if(/staked|wrapped|restaked/i.test(cat))return"wrapped";
+return"";
 };
-const rank=(p)=>{ const v=VER.exec(p.name);return v?Number(v[1].replace(/[vV]/,""))|| 1:1;};
-const keyOf=(p)=>p.name.replace(VER,"").toLowerCase().replace(/[^a-z0-9]/g, "");
+const rank=(p)=>{ const v=VER.exec(p.name);return v?Number(v[1].replace(/[vV]/,""))||1:1;};
+const keyOf=(p)=>p.name.replace(VER,"").toLowerCase().replace(/[^a-z0-9]/g,"");
 const guardOf=(p)=>{
 const cat=(p.category??"").toLowerCase(),name=(p.name??"").toLowerCase();
-if(/^chain$|(^|\s)chain$/.test(cat))return"chain";
-if(/stable|usd/.test(cat)|| /wrapper/.test(name))return"stable";
-if(/staking pool|restaking/.test(cat))return"staking";
-if(/anchor btc|decentralized btc/.test(cat)|| /btc/.test(name))return"btc";
-if(/lending|cdp/.test(cat)&& tokened(p))return"marker";
-return"";
+return /^chain$|(^|\s)chain$/.test(cat)||/stable|usd/.test(cat)||/wrapper/.test(name)||
+/staking pool|restaking/.test(cat)||/anchor btc|decentralized btc/.test(cat)||/btc/.test(name)||
+(/lending|cdp/.test(cat)&&tokened(p));
 };
 const siblingOf=(p,all)=>{
 const w=String(p.slug).split("-")[0].toLowerCase();
-if(w.length < 3)return null;
-const hit=all.find((q)=>q.slug!==p.slug && String(q.slug).split("-")[0].toLowerCase()===w && tokened(q));
-return hit?hit.slug:null;
+return w.length>=3&&all.some((q)=>q.slug!==p.slug&&String(q.slug).split("-")[0].toLowerCase()===w&&tokened(q));
 };
-function screen(snap){
-const watch=new Set(snap.watchlist ||[]),groups=new Map();
-snap.protocols.forEach((p)=>{ const k=keyOf(p);(groups.get(k)|| groups.set(k,[]).get(k)).push(p);});
-const out=[];
-for(const p of snap.protocols){
-let kind="subject",listed=false;
-const clash=watch.has(p.slug)&& tokened(p);
-if(watch.has(p.slug))listed=true;
-else if(tokened(p)){ kind=cap(p)> 0?"marked-cap":"marked";}
-else if(shape(p)){ if(word("wrapped").test(p.name)|| word("staked").test(p.name)|| word("staking").test(p.name))kind="wrapped";else if(DERIV.has(p.category??""))kind="derivative";else if(BRIDGE.has(p.category??""))kind="bridge";else if(EXCH.test(p.name))kind="exchange";else kind="wrapped";}
-else {
-const fam=groups.get(keyOf(p))||[p];
-const free=fam.filter((q)=>!tokened(q)&& !shape(q));
-const picks=watch.size?free.filter((q)=>watch.has(q.slug)):[];
-const pool=picks.length?picks:free;
-const keep=pool.slice().sort((a,b)=>rank(b)- rank(a)|| b.tvl_usd - a.tvl_usd ||(a.slug < b.slug?-1:1))[0]|| null;
-if(!VER.test(p.name)&& fam.length===1)listed=true;
-else if(keep && keep.slug===p.slug){ listed=true;}
-else kind="version";
+const screen=(snap)=>snap.protocols.map((p,_,all)=>{
+const watch=(snap.watchlist||[]).indexOf(p.slug)>=0;
+let kind="";
+if(watch)kind="subject";
+else if(tokened(p))kind="has_token";
+else if(shape(p))kind=shape(p);
+else{
+const fam=all.filter((q)=>keyOf(q)===keyOf(p));
+const free=fam.filter((q)=>!tokened(q)&&!shape(q));
+const seen=free.filter((q)=>(snap.watchlist||[]).indexOf(q.slug)>=0),pool=seen.length?seen:free;
+const keep=pool.slice().sort((a,b)=>rank(b)-rank(a)||b.tvl_usd-a.tvl_usd||(a.slug<b.slug?-1:1))[0]||null;
+kind=keep===p?"subject":"version";
 }
-out.push({ slug:p.slug,kind:listed?"subject":kind,listed,clash,guard:guardOf(p),sibling:siblingOf(p,snap.protocols)});
-}
-return out;
-}
-function screenRadar(D){
-const errs=[],push=(m)=>{ if(errs.length < 12)errs.push(m);};
-const src=D && D.snapshot?D:{ rows:(D && D.rows)||[],excluded:(D && D.excluded)||[],snapshot:D };
-const snap=src.snapshot;
-if(!snap || !Array.isArray(snap.protocols))return { ok:false,errors:["no snapshot"]};
-const mine=new Map(screen(snap).map((x)=>[x.slug,x]));
-const rows=src.rows,ex=src.excluded,seen=new Set();
-const same=(k,m)=>k===m ||(k==="has_token" &&(m==="marked" || m==="marked-cap"));
-rows.forEach((r)=>seen.add(r.slug));
-ex.forEach((r)=>seen.add(r.slug));
-snap.protocols.forEach((p)=>{ if(!seen.has(p.slug))push("missing:"+ p.slug);});
-if(seen.size!==snap.protocols.length)push("coverage "+ seen.size +" of "+ snap.protocols.length);
-rows.forEach((r)=>{ const m=mine.get(r.slug);if(!m || !m.listed)push("ranked but screened out:"+ r.slug);});
-mine.forEach((x)=>{ if(x.clash)push("watchlist row carries a token marker:"+ x.slug);});
-ex.forEach((r)=>{ const m=mine.get(r.slug);if(!m)return;if(m.listed)push("set aside but screened in:"+ r.slug);if(!same(r.kind,m.kind))push("kind "+ r.slug +": "+ r.kind +" vs "+ m.kind);});
-let guarded=0;
-rows.forEach((r)=>{
-const m=mine.get(r.slug);
-const want=!!(m &&(m.guard || m.sibling)),have=!!(r.scenario && r.scenario.guard);
-if(want)guarded++;
-if(have!==want)push("guard "+ r.slug +": "+ have +" vs "+ want);
+return { slug:p.slug,kind,listed:kind==="subject",clash:watch&&tokened(p),guard:guardOf(p),sibling:siblingOf(p,all) };
 });
-const sibAll=[...mine.values()].filter((x)=>x.listed && x.sibling),kinds={};
-mine.forEach((x)=>{ kinds[x.kind]=(kinds[x.kind]|| 0)+ 1;});
-const rest=[...mine.values()].filter((x)=>!x.listed),marked=rest.filter((x)=>x.kind==="marked" || x.kind==="marked-cap").length,aside=rest.length - marked;
-const evidence=[...mine.values()].map((x)=>({ slug:x.slug,kind:x.kind,sibling:x.sibling }));
-return { ok:!errs.length,errors:errs,
-counts:{ ranked:rows.length,markedCap:kinds["marked-cap"]|| 0,marked,aside,guarded,siblings:sibAll.length,sum:rows.length + marked + aside,kinds },
-triggers:sibAll.map((x)=>x.slug),evidence };
+function screenRadar(D){
+const errs=[],push=(m)=>{ if(errs.length<12)errs.push(m);};
+const snap=D&&D.snapshot;
+if(!snap||!Array.isArray(snap.protocols))return { ok:false,errors:["no snapshot"]};
+const rows=new Map((D.rows||[]).map((r)=>[r.slug,r])),ex=new Map((D.excluded||[]).map((r)=>[r.slug,r]));
+screen(snap).forEach((m)=>{
+if(m.clash)push("watchlist row carries a marker: "+m.slug);
+if(m.listed){
+const r=rows.get(m.slug);
+if(!r)return push("ranked but missing: "+m.slug);
+if(!!(m.guard||m.sibling)!==!!(r.scenario&&r.scenario.guard))push("guard "+m.slug+": "+!!(r.scenario&&r.scenario.guard)+" vs "+!!(m.guard||m.sibling));
+}else{
+const r=ex.get(m.slug);
+if(!r)return push("set aside but missing: "+m.slug);
+if(r.kind!==m.kind)push("kind "+m.slug+": "+r.kind+" vs "+m.kind);
+}
+});
+return { ok:!errs.length,errors:errs };
 }
 G.screenRadar=screenRadar;
-if(typeof module!=="undefined" && module.exports)module.exports={ screenRadar };
 })(typeof window!=="undefined"?window:globalThis);

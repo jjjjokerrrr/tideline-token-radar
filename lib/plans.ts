@@ -27,6 +27,8 @@ export interface FarmStep {
   day: string;
   paper_ops: number;
   paper_fee_usd: number;
+  live?: string;
+  stopLive?: string;
 }
 
 export interface Scenario {
@@ -104,7 +106,7 @@ export function familyOf(row: Row): Family {
   return "general";
 }
 
-interface Draft { text: string; stop: string; day: string; brief: string; stopBrief: string }
+interface Draft { text: string; stop: string; day: string; brief: string; stopBrief: string; live?: string; stopLive?: string }
 
 // Step 3 and step 6 per class: what to read before any token exists, and what
 // to verify after one. Each names the record to keep, never a claimed mechanic:
@@ -379,6 +381,8 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     text: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank + " at " + row.as_of + " snapshot; re-read " + on + ", " + why + ".",
     day: "Day 0",
     brief: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank,
+    live: "Read " + row.name + " (" + chain + "): {TVL} TVL, #{RANK}",
+    stopLive: "TVL under {FLOOR}",
     stopBrief: "TVL under " + usd(floor90),
   });
   d.push(n === 0
@@ -400,12 +404,12 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     stop: "Stop if the clause names no unit or date.",
     text: "Log the official clause: unit (" + ck.unit + "), cut-off, who qualifies.",
     day: "same day",
-    brief: "Log the clause: unit " + ck.unit + ", cut-off, who qualifies",
+    brief: (basisOf(row, ck.unit) === "identity" ? "Verify issuer and eligibility: unit " + ck.unit + ", cut-off, who qualifies" : basisOf(row, ck.unit) === "unit" ? "Log a denominator first: unit " + ck.unit + ", cut-off, who qualifies" : basisOf(row, ck.unit) === "proxy" ? "Check hedged notional terms before assuming parity: unit " + ck.unit : "Log the clause: unit " + ck.unit + ", cut-off, who qualifies"),
     stopBrief: "Clause names no unit or date",
   });
   d.push({
     stop: "Stop: " + ck.exit + ".",
-    text: c.path + ' Log ' + ck.rec + ' for ' + row.name + '.',
+    text: c.path + " " + ck.prove + " Log " + ck.rec + " for " + row.name + ".",
     day: "same day",
     brief: row.name + ': ' + ck.rec,
     stopBrief: ck.exit,
@@ -414,7 +418,9 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     stop: "Stop if a step asks for a signature.",
     text: c.sim({ cap, capNum: f.simulated_capital_usd, days, cash, openOps, name: row.name, tvl, n }),
     day: "day 0",
-    brief: "Paper walk at " + cap + " for " + days + " days in " + cat,
+    brief: "Paper " + cap + " · 30d · " + SIM[familyOf(row)],
+    live: "Paper {CAP} · 30d · " + SIM[familyOf(row)],
+    stopLive: "A step asks for a signature",
     stopBrief: "A step asks for a signature",
   });
   const d7 = chg == null ? "7d missing, not zero" : "7d base " + sign(chg);
@@ -430,6 +436,8 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     text: "If issued: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + "; verify the official address, who qualifies and the fee; net vs " + total + ".",
     day: "If issued",
     brief: "If issued: address, who qualifies, fee; net vs " + total,
+    live: "If issued: address, who qualifies, fee; net vs {COST}",
+    stopLive: "Unverified address, terms or fee",
     stopBrief: "Unverified address, terms or fee",
   });
   if (guard) d[0].text = "Verify first: " + row.name + " (" + chain + ") carries a review flag. " + guard + " Stop if a record names another asset. " + d[0].text;
@@ -437,8 +445,8 @@ export function buildFarmSteps(row: Row): FarmStep[] {
   const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
   const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
   const feeAt = (i: number) => (ops[i] === 0 ? 0 : Math.round((cents((f.extra_fee_usd * (ops.slice(0, i + 1).reduce((a2, b2) => a2 + b2, 0))) / tx) - cents((f.extra_fee_usd * (ops.slice(0, i).reduce((a2, b2) => a2 + b2, 0))) / tx)) * 100) / 100);
-  if (guard) { d[0].brief = "Verify ownership of " + row.name + " before reading"; d[0].stopBrief = "Ownership unconfirmed"; }
-  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i], day: x.day, paper_ops: ops[i], paper_fee_usd: feeAt(i), brief: x.brief, stopBrief: x.stopBrief }));
+  if (guard) { d[0].brief = "Verify ownership of " + row.name + " before reading"; d[0].stopBrief = "Ownership unconfirmed"; d[0].live = d[0].brief; d[0].stopLive = d[0].stopBrief; }
+  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i], day: x.day, paper_ops: ops[i], paper_fee_usd: feeAt(i), brief: x.brief, stopBrief: x.stopBrief, live: x.live ?? x.brief, stopLive: x.stopLive ?? x.stopBrief }));
 }
 export function boardLine(s: FarmStep): string {
   const stop = String(s.stop || "").replace(/^\s*stop\s*[:\u2014\u2013-]?\s*/i, "").replace(/\.$/, "");
@@ -455,28 +463,52 @@ export function boardLine(s: FarmStep): string {
 
 // Read-only paper checks. Each says what to look at, what to write down and what
 // would make the reader stop. Nothing here is an activity, a fee or a reward.
-const CHECK: Record<Family, { obj: string; rec: string; exit: string; tx: number; unit: string }> = {
-basis: { obj: "the hedge leg named in the terms and its funding figure", rec: "basis in % and the funding sign, per read", exit: "the hedge leg or the published basis disappears", tx: 5, unit: "hedged notional" },
-curator: { obj: "each vault's largest single borrower and its reported limit", rec: "largest borrower share of the vault, in %", exit: "one borrower passes the stated limit", tx: 4, unit: "vault balances" },
-allocator: { obj: "the named venues, their caps and what share the record shows", rec: "venue name, balance and cap headroom, per read", exit: "a venue appears that the record does not name", tx: 4, unit: "venue balance" },
-lending: { obj: "collateral factors, liquidation threshold and oracle per asset", rec: "distance to liquidation, in % of the threshold", exit: "the oracle or a factor changes without notice", tx: 4, unit: "supplied balance" },
-dex: { obj: "a bounded quote at a stated notional on each route", rec: "quoted depth and impact in %, at one size", exit: "the quote cannot be bound to one size", tx: 6, unit: "quoted liquidity" },
-vault: { obj: "each vault's assets, fee and withdrawal queue", rec: "assets, fee in % and queue length, per read", exit: "the fee or the queue is no longer published", tx: 4, unit: "vault assets" },
-yield: { obj: "the receipt token and what the staking route credits", rec: "receipt underlyings and the credited unit, per read", exit: "a receipt cannot be matched to one underlying", tx: 5, unit: "staked balance" },
-rwa: { obj: "the reserve documents and the redemption route they name", rec: "reserve figure, unit and the redemption window", exit: "the reserve document is withdrawn", tx: 3, unit: "reserve value" },
-derivatives: { obj: "the margin rule, mark source and settlement window", rec: "initial margin in % and the mark source", exit: "settlement terms are not stated", tx: 5, unit: "open interest" },
-stable: { obj: "reserve attestation, issuer list and redemption terms", rec: "reserve figure and who may redeem", exit: "attestation is stale or unsigned", tx: 3, unit: "reserve value" },
-chain: { obj: "the fee token, its supply page and the validator set", rec: "fee token symbol, supply and validator count", exit: "the fee token is not the native unit", tx: 4, unit: "fee token supply" },
-prediction: { obj: "market rules, resolution source and settlement timing", rec: "resolution source and the settlement date", exit: "the resolution source is unstated", tx: 4, unit: "open interest" },
-anchor_btc: { obj: "the wrapper's backing, attestation and redemption route", rec: "backing figure, attestation date, redemption terms", exit: "backing cannot be matched to one ledger", tx: 4, unit: "wrapped supply" },
-otc: { obj: "the quoted desk terms and who states the price", rec: "the quoted unit and the quote source", exit: "the price is stated by no named party", tx: 3, unit: "quoted notional" },
-payments: { obj: "the settlement asset, fee and who settles", rec: "settlement asset and fee, per read", exit: "the settlement asset is unnamed", tx: 3, unit: "settled volume" },
-insurance: { obj: "covered events, claim process and the reserve backing it", rec: "the covered event list and the reserve figure", exit: "the covered events are not listed", tx: 3, unit: "covered value" },
-governance: { obj: "proposal counts, quorum and the voting unit", rec: "proposals and quorum in the stated unit", exit: "the voting unit is not stated", tx: 4, unit: "votes cast" },
-card: { obj: "the issuer, the settlement asset and the fee schedule", rec: "settlement asset and fee, per read", exit: "the settlement asset is unnamed", tx: 3, unit: "spend volume" },
-privacy: { obj: "the shielded pool size and its exit route", rec: "pool size and exit terms, per read", exit: "the exit route is not documented", tx: 4, unit: "shielded balance" },
-indexes: { obj: "the index constituents and the stated weights", rec: "constituent list and weights, per read", exit: "constituents are not published", tx: 3, unit: "indexed notional" },
-general: { obj: "the operating limit and the unit the record uses", rec: "the limit and the unit, per read", exit: "the unit is not stated", tx: 3, unit: "recorded balance" },
+const SIM: Record<Family, string> = {
+basis: "Log hedge leg and funding sign",
+curator: "Split across two vaults, log operators",
+allocator: "Book venues by cap headroom",
+lending: "Check supply cap, then exit room",
+dex: "Log band depth and slippage",
+vault: "Log assets, fee and queue slot",
+yield: "Match receipts to one underlying",
+rwa: "Test minimum redemption and exit window",
+derivatives: "Book the fill at the mark",
+stable: "Compare reserve with issued supply",
+chain: "Log fee token and validator count",
+prediction: "Log resolution source and settle date",
+anchor_btc: "Match wrapped supply to one ledger",
+otc: "Log quoted size and who quotes",
+payments: "Book spend in the settlement asset",
+insurance: "List covered events, log the reserve",
+governance: "Log quorum and who may vote",
+card: "Book spend in the settlement asset",
+privacy: "Book balances inside the shielded pool",
+indexes: "Rerank at one paper notional",
+general: "Log the limit in its stated unit",
+};
+
+const CHECK: Record<Family, { obj: string; rec: string; exit: string; tx: number; unit: string; prove: string }> = {
+basis: { obj: "the hedge leg named in the terms and its funding figure", rec: "basis in % and the funding sign, per read", exit: "the hedge leg or the published basis disappears", tx: 5, unit: "hedged notional" , prove: "Set the hedge leg and its funding figure side by side; log basis per read and the sign of the funding." },
+curator: { obj: "each vault's largest single borrower and its reported limit", rec: "largest borrower share of the vault, in %", exit: "one borrower passes the stated limit", tx: 4, unit: "vault balances" , prove: "Split the vault into two groups by manager; log each manager's limit and the largest borrower inside it." },
+allocator: { obj: "the named venues, their caps and what share the record shows", rec: "venue name, balance and cap headroom, per read", exit: "a venue appears that the record does not name", tx: 4, unit: "venue balance" , prove: "List each venue with its cap; log balance against cap headroom so an unnamed venue shows up." },
+lending: { obj: "collateral factors, liquidation threshold and oracle per asset", rec: "distance to liquidation, in % of the threshold", exit: "the oracle or a factor changes without notice", tx: 4, unit: "supplied balance" , prove: "Log the supply cap and borrowed share; enter the record only if withdrawal headroom stays above the paper draw." },
+dex: { obj: "a bounded quote at a stated notional on each route", rec: "quoted depth and impact in %, at one size", exit: "the quote cannot be bound to one size", tx: 6, unit: "quoted liquidity" , prove: "Quote one stated size per route; log the quoted band and slippage in % at that size, then the fill." },
+vault: { obj: "each vault's assets, fee and withdrawal queue", rec: "assets, fee in % and queue length, per read", exit: "the fee or the queue is no longer published", tx: 4, unit: "vault assets" , prove: "Log assets, fee and queue length; enter the paper record at the queue slot the terms state." },
+yield: { obj: "the receipt token and what the staking route credits", rec: "receipt underlyings and the credited unit, per read", exit: "a receipt cannot be matched to one underlying", tx: 5, unit: "staked balance" , prove: "Match each receipt to its underlying; log the credited unit before booking any paper balance." },
+rwa: { obj: "the reserve documents and the redemption route they name", rec: "reserve figure, unit and the redemption window", exit: "the reserve document is withdrawn", tx: 3, unit: "reserve value" , prove: "Check the paper capital against the minimum redemption; log the redemption window and its close date." },
+derivatives: { obj: "the margin rule, mark source and settlement window", rec: "initial margin in % and the mark source", exit: "settlement terms are not stated", tx: 5, unit: "open interest" , prove: "Log initial margin, the mark source and the settlement window; book the paper fill at the mark." },
+stable: { obj: "reserve attestation, issuer list and redemption terms", rec: "reserve figure and who may redeem", exit: "attestation is stale or unsigned", tx: 3, unit: "reserve value" , prove: "Compare the reserve figure with issued supply; log who may redeem and the stated settlement time." },
+chain: { obj: "the fee token, its supply page and the validator set", rec: "fee token symbol, supply and validator count", exit: "the fee token is not the native unit", tx: 4, unit: "fee token supply" , prove: "Log the fee token, its supply page and the validator count; note whether the fee unit is native." },
+prediction: { obj: "market rules, resolution source and settlement timing", rec: "resolution source and the settlement date", exit: "the resolution source is unstated", tx: 4, unit: "open interest" , prove: "Log the resolution source and the settlement date; book the paper position only after both." },
+anchor_btc: { obj: "the wrapper's backing, attestation and redemption route", rec: "backing figure, attestation date, redemption terms", exit: "backing cannot be matched to one ledger", tx: 4, unit: "wrapped supply" , prove: "Match the wrapped supply to one ledger; log the attestation date and the redemption terms." },
+otc: { obj: "the quoted desk terms and who states the price", rec: "the quoted unit and the quote source", exit: "the price is stated by no named party", tx: 3, unit: "quoted notional" , prove: "Log the quoted unit and the party stating the price; book the paper size at that quote." },
+payments: { obj: "the settlement asset, fee and who settles", rec: "settlement asset and fee, per read", exit: "the settlement asset is unnamed", tx: 3, unit: "settled volume" , prove: "Log the settlement asset, the fee and who settles; record paper volume in the settlement unit." },
+insurance: { obj: "covered events, claim process and the reserve backing it", rec: "the covered event list and the reserve figure", exit: "the covered events are not listed", tx: 3, unit: "covered value" , prove: "List the covered events and the reserve figure; log each claim window before booking." },
+governance: { obj: "proposal counts, quorum and the voting unit", rec: "proposals and quorum in the stated unit", exit: "the voting unit is not stated", tx: 4, unit: "votes cast" , prove: "Log proposals, quorum and the voting unit; note who may vote and the deadline." },
+card: { obj: "the issuer, the settlement asset and the fee schedule", rec: "settlement asset and fee, per read", exit: "the settlement asset is unnamed", tx: 3, unit: "spend volume" , prove: "Log the settlement asset and the fee per spend; book paper spend in that asset." },
+privacy: { obj: "the shielded pool size and its exit route", rec: "pool size and exit terms, per read", exit: "the exit route is not documented", tx: 4, unit: "shielded balance" , prove: "Log the pool size and the exit route; book paper balances only inside the shielded pool." },
+indexes: { obj: "the index constituents and the stated weights", rec: "constituent list and weights, per read", exit: "constituents are not published", tx: 3, unit: "indexed notional" , prove: "Log constituents and weights; recompute the index level at one paper notional." },
+general: { obj: "the operating limit and the unit the record uses", rec: "the limit and the unit, per read", exit: "the unit is not stated", tx: 3, unit: "recorded balance" , prove: "Log the operating limit and its unit; enter the paper record only in that unit." },
 };
 
 // Snapshot-only risk notes: what the record itself says about the marked family

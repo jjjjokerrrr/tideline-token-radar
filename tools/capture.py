@@ -16,7 +16,6 @@ import sys
 import tempfile
 from pathlib import Path
 PROJECT = Path(__file__).resolve().parent.parent
-SHOTS = [("1-board.png", "board"), ("2-detail.png", "detail"), ("3-filtered.png", "filtered"), ("4-audit.png", "model")]
 def find_browser():
     """A local Chromium, else a local Edge. No download, no recorded path."""
     home = Path.home()
@@ -40,32 +39,33 @@ def build(snapshot: Path, workdir: Path) -> Path:
         sys.exit("capture: the build wrote no dashboard/index.html")
     print(res.stdout.strip())
     return index
-VIEW = (1440, 960)
-FULLY_ON_SCREEN = '''([el, [w, h]]) => {
-  const b = el.getBoundingClientRect();
-  return b.width > 0 && b.height > 0 && b.left >= 0 && b.top >= 0 && b.right <= w && b.bottom <= h;
-}'''
-def on_screen(page, selector: str) -> bool:
-    """True when every match sits fully inside the viewport and has a real box."""
-    handles = page.query_selector_all(selector)
-    if not handles:
-        return False
-    return all(page.evaluate(FULLY_ON_SCREEN, [h, list(VIEW)]) for h in handles)
-def settle(page):
-    page.wait_for_load_state("load")
-    page.evaluate("document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true")
-    page.wait_for_timeout(250)
-    page.mouse.move(1438, 900)
-    page.evaluate("window.scrollTo(0, 0)")
+
 VIEW = (1440, 960)
 NO_OVERFLOW = 'document.documentElement.scrollWidth <= innerWidth + 1'
+
+def settle(page):
+    """Fonts and layout are done, the pointer is away and the page sits at the top."""
+    page.wait_for_load_state("load")
+    page.evaluate("document.fonts && document.fonts.ready ? document.fonts.ready.then(() => true) : true")
+    page.mouse.move(0, 0)
+    page.evaluate("window.scrollTo(0, 0)")
+    page.wait_for_timeout(220)
+
+def shot(page, outdir: Path, name: str):
+    """Settle, refuse a sideways page, then take the viewport as it is."""
+    settle(page)
+    no_overflow(page)
+    page.screenshot(path=str(outdir / name))
+
+
 def no_overflow(page):
     """The page must not scroll sideways at 1440."""
     if not page.evaluate(NO_OVERFLOW):
         sys.exit("capture: the page overflows horizontally")
+
 MAX_BYTES = 512 * 1024
+
 NAMES = ["1-board.png", "2-detail.png", "3-filtered.png", "4-audit.png"]
-MAX_BYTES = 512 * 1024
 
 def main():
     ap = argparse.ArgumentParser(description="Capture the four Tideline screenshots from a real offline build.")
@@ -105,7 +105,7 @@ def main():
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
                 page.on("request", lambda r: None if r.url.startswith("file:") else errors.append("offline: " + r.url))
-                # 1. the default board: checks pass, OnRe is selected, nine rows fit, the chart is drawn
+                # 1. the default board: the first row is selected, its side shows the nearest peer
                 page.goto(url)
                 settle(page)
                 if page.query_selector("#checks.bad"):
@@ -115,26 +115,29 @@ def main():
                 rows_seen = page.query_selector_all("#body tr")
                 if len(rows_seen) != total:
                     sys.exit("capture: the board shows " + str(len(rows_seen)) + " rows, data.js has " + str(total))
-                page.click('#body tr[data-slug="onre"]')
-                settle(page)
-                if not page.query_selector('#body tr.sel[data-slug="onre"]'):
-                    sys.exit("capture: onre is not the selected row")
+                first = page.query_selector("#body tr.sel")
+                if first is None:
+                    sys.exit("capture: no row is selected on the default board")
+                side = page.inner_text("#side")
+                for needle in ("Thin support", "api3"):
+                    if needle not in side:
+                        sys.exit("capture: the side column lacks " + needle)
                 visible = page.evaluate(
                     "() => [...document.querySelectorAll('#body tr')].filter((e) => { const b = e.getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; }).length")
-                if visible < 9:
-                    sys.exit("capture: only " + str(visible) + " board rows are on screen, expected 9")
+                if visible < 11:
+                    sys.exit("capture: only " + str(visible) + " board rows are on screen, expected 11")
                 if not page.query_selector("#side svg circle[data-point]"):
                     sys.exit("capture: the side chart drew no points")
-                no_overflow(page)
-                page.screenshot(path=str(outdir / "1-board.png"))
-                # 2. OnRe: open the row, then check the formula, a named comparable and the seven steps
+
+                shot(page, outdir, "1-board.png")
+                # 2. OnRe: formula, a named comparable, the trial and all seven steps on the first screen
                 page.click('#body tr[data-slug="onre"] [data-open]')
                 page.wait_for_selector("#other .vsteps li", timeout=8000)
                 settle(page)
                 detail = page.inner_text("#other")
                 if onre_value not in detail:
                     sys.exit("capture: the detail lacks the onre value " + onre_value)
-                for needle in ("What sets the value", "Paper trial", "Seven-step research plan"):
+                for needle in ("What sets the value", "Huma", "Paper trial", "Snapshot without", "7-step paper plan"):
                     if needle not in detail:
                         sys.exit("capture: the detail lacks " + needle)
                 if not page.query_selector("#other .vform"):
@@ -146,9 +149,9 @@ def main():
                     box = el.bounding_box()
                     if box is None or box["y"] < 0 or box["y"] + box["height"] > VIEW[1]:
                         sys.exit("capture: a plan step is outside the first screen")
-                no_overflow(page)
-                page.screenshot(path=str(outdir / "2-detail.png"))
-                # 3. the board again, RWA only at a 5% pool, OnRe still selected
+
+                shot(page, outdir, "2-detail.png")
+                # 3. the board again, RWA only at a 5% pool, then switched to the paper view
                 page.goto(url)
                 settle(page)
                 page.select_option("#cat", "RWA")
@@ -159,35 +162,44 @@ def main():
                 settle(page)
                 if page.input_value("#pool") != "5":
                     sys.exit("capture: the pool slider reads " + page.input_value("#pool") + ", expected 5")
-                settle(page)
                 shown = page.query_selector_all("#body tr")
                 if len(shown) != len(rwa):
                     sys.exit("capture: RWA shows " + str(len(shown)) + " rows, expected " + str(len(rwa)))
-                if "7 cover costs" not in page.inner_text("#stats"):
-                    sys.exit("capture: the stats line does not show seven covered rows: " + page.inner_text("#stats"))
-                page.click('#body tr[data-slug="onre"]')
+                page.click("#mode")
                 settle(page)
+                stats = page.inner_text("#stats")
+                for needle in ("7 cover", "1 hold"):
+                    if needle not in stats:
+                        sys.exit("capture: the stats line lacks " + needle + ": " + stats)
                 head_text = page.inner_text("#head")
-                if "Net" not in head_text or "Covers" not in head_text:
-                    sys.exit("capture: the filtered table has no Net and Covers columns")
-                no_overflow(page)
-                page.screenshot(path=str(outdir / "3-filtered.png"))
+                for needle in ("Net @1%", "Half pool", "Net / h"):
+                    if needle not in head_text:
+                        sys.exit("capture: the paper table lacks " + needle)
+                if not page.query_selector('#body tr.sel[data-slug="onre"]'):
+                    sys.exit("capture: onre is not the selected row under the RWA filter")
+                side = page.inner_text("#side")
+                for needle in ("OnRe", "Binaryx Platform"):
+                    if needle not in side:
+                        sys.exit("capture: the side column lacks " + needle)
+
+                shot(page, outdir, "3-filtered.png")
                 # 4. the model page with its first prediction fold open
                 page.click(".nav [data-page=model]")
-                page.wait_for_selector("#other .vcard table", timeout=8000)
-                if "Where the value comes from" not in page.inner_text("#other"):
+                page.wait_for_selector("#other table", timeout=8000)
+                model = page.inner_text("#other")
+                if "Held-out checks" not in model or "Sector held out" not in model:
                     sys.exit("capture: the model page did not render")
                 folds = page.query_selector_all("#other details")
-                if len(folds) < 2:
-                    sys.exit("capture: the model page shows " + str(len(folds)) + " folds")
+                if len(folds) != 3:
+                    sys.exit("capture: the model page shows " + str(len(folds)) + " folds, expected 3")
                 folds[0].query_selector("summary").click()
                 settle(page)
                 counts = page.evaluate(
-                    "() => [...document.querySelectorAll('#other details')].map((d) => d.querySelectorAll('tbody tr').length)")
-                if len(counts) < 2 or counts[0] == 0 or counts[1] == 0:
-                    sys.exit("capture: the prediction folds are empty: " + str(counts))
-                no_overflow(page)
-                page.screenshot(path=str(outdir / "4-audit.png"))
+                    "() => [...document.querySelectorAll('#other details')].map((d) => d.querySelectorAll('tr').length - 1)")
+                if counts != [90, 90, 34]:
+                    sys.exit("capture: the fold rows read " + str(counts) + ", expected [90, 90, 34]")
+
+                shot(page, outdir, "4-audit.png")
                 print("capture: rows", total, "| RWA", len(rwa), "| folds", counts)
             finally:
                 browser.close()
@@ -201,5 +213,6 @@ def main():
         print("capture: " + name + " written to " + str(outdir) + " (" + str(size) + " bytes)")
     print("capture: four screenshots written, the page reported no errors")
     return 0
+
 if __name__ == "__main__":
     sys.exit(main())
