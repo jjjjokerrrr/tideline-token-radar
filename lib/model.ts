@@ -211,7 +211,7 @@ export interface Row {
     implied_value_usd: number;
     rank: number;
     log_prediction: number;
-    decomposition: { intercept: number; size: number; chains: number; category: number; categoryName: string | null };
+    decomposition: { intercept: number; size: number; chains: number; category: number; categoryName: string | null; firstChain: number; firstName: string | null };
     // The factor layer, so a reader can rebuild the dollars term by term.
     factors: { g: number; m: number; log_g: number; log_m: number; log_sum: number; base_log: number; base_value: number; value_exact: number; change_raw: number | null; days_raw: number | null };
     factors_applied: boolean;
@@ -399,7 +399,7 @@ export function buildRadar(snap: Snapshot) {
       signals: {
         momentum_7d: ch.status === "unknown" ? "unknown" : ch.value + "% (7-day TVL change)",
         tracking_age: age.status === "unknown" ? "unknown" : Math.round(age.days as number) + " days",
-        note: "the seven-day change and the tracking age are risk and action signals; they never move the estimate",
+        note: "the seven-day change and the tracking age feed the G and M factors, so they do move the estimate, with 1 when the input is missing",
       },
     };
   });
@@ -407,7 +407,7 @@ export function buildRadar(snap: Snapshot) {
   // order stays the legacy order.
   // The refit trains and scores on the same 128-row library, minus excluded classes.
   const refitLib = pricedLibrary(snap);
-  const trainV7 = testPopulation(refitLib, asOf);
+  const testRows = testPopulation(refitLib, asOf);
   const ruled = symbolFiltered(snap.protocols, refitLib);
   const train = testPopulation(ruled.kept, asOf);
   const keep = new Set(train.map((r) => r.slug));
@@ -432,7 +432,7 @@ export function buildRadar(snap: Snapshot) {
         change_raw: r.raw.change_7d, days_raw: r.age.status === "known" ? r.age.days : null,
       },
       factors_applied: true,
-      decomposition: { intercept: d.intercept, size: d.size, chains: d.chains, category: d.category, categoryName: d.categoryName },
+      decomposition: { intercept: d.intercept, size: d.size, chains: d.chains, category: d.category, categoryName: d.categoryName, firstChain: d.firstChain, firstName: d.firstName },
       components: d.components,
       category_peers: sameCat.length,
       weak_evidence: sameCat.length < 3,
@@ -464,15 +464,15 @@ export function buildRadar(snap: Snapshot) {
   });
 
   const validation = validate(lib, asOf);
-  const families = contrastFamily(refitLib, trainV7, keep);
-  const dated = contrastDated(refitLib, trainV7, keep, testPopulation(refitLib, asOf), snap);
+  const families = contrastFamily(refitLib, testRows, keep);
+  const dated = contrastDated(refitLib, testRows, keep, testPopulation(refitLib, asOf), snap);
   const refit = {
     training_rows: train.length,
-    training_rows_v7: trainV7.length,
-    symbol_rule: { dropped: ruled.dropped, note: "V8 removes a row whose symbol also sits on a larger-TVL record; ties on TVL are kept" },
-    contrast: { family: families, dated, note: "V7 and V8 fitted on the same splits: V7 trains on every row, V8 on the survivors of the symbol rule; the held-out rows are the same on both sides" },
+    test_rows: testRows.length,
+    symbol_rule: { dropped: ruled.dropped, note: "v10 removes a row whose symbol also sits on a larger-TVL record; ties on TVL are kept" },
+    contrast: { family: families, dated, note: "v9 and v10 share the curve, the penalties, the symbols-filtered training rows and G and M. They differ only in the first-chain column of v10. Both are fitted and scored on the same held-out rows." },
     categories: fit.categories.length,
-    coefficients: { intercept: fit.intercept, size: fit.size, chains: fit.chains, byCategory: fit.byCategory },
+    coefficients: { intercept: fit.intercept, size: fit.size, chains: fit.chains, byCategory: fit.byCategory, byFirst: fit.byFirst },
     means: fit.means, sd: fit.sd,
     target: "ln(mcap/1e7) - ln G - ln M; prediction multiplies 1e7 * exp(log) * G * M, rounded once",
     factors: {
@@ -480,13 +480,13 @@ export function buildRadar(snap: Snapshot) {
       M: "clip(((180 + days)/545)^0.2, 0.8, 1.2); 1 when the tracking start is missing",
       note: "days is the listed-tracking-age proxy, not a true pre-token history",
     },
-    version: "V8: the size feature is ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), the category penalty is 10, and a training row whose symbol repeats a larger-TVL record is dropped; G and M act on the value, and the 120 resamples use the same code path",
+    version: "V10: the size feature is ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), the category penalty is 10, and a training row whose symbol repeats a larger-TVL record is dropped. One more column per first listed chain, kept only when at least two distinct slugs carry it, enters with the same penalty 10. G and M act on the value, and the 120 resamples use the same code path. V9 is the same fit without the first-chain column.",
     selection_note: "chosen after exploring this snapshot: compare the folds below before trusting the ordering",
-    ridge: { intercept: 0, size: 3, chains: 3, category: 10 },
+    ridge: { intercept: 0, size: 3, chains: 3, category: 10, firstChain: 10 },
     last_max_delta: fit.maxDelta,
     contrast_rows: { family: families.rows.length, dated: dated.rows.length },
     bootstrap: { reps: boot.reps, seed: boot.seed },
-    methodology: "fits y = ln(mcap/1e7) - ln G - ln M on an intercept, the standardised size feature ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), standardised ln(1 + deduplicated chains) and one 0/1 column per training category; ridge diag(0,3,3,10,...), 20 weighted least-squares passes, Huber weights at ln3, and G x M multiplied back once at prediction. The V2 comparison fits raw ln(mcap/1e7) with G = M = 1. The legacy value is kept and shown beside it.",
+    methodology: "fits y = ln(mcap/1e7) - ln G - ln M on an intercept, the standardised size feature ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), standardised ln(1 + deduplicated chains), one 0/1 column per training category and one 0/1 on the first listed chain; ridge diag(0,3,3,10,...), 20 weighted least-squares passes, Huber weights at ln3, and G x M multiplied back once at prediction. Every first-chain column carries the same penalty, and a label with fewer than two distinct slugs gets no column.",
   };
   return {
     rows, excluded, refit,

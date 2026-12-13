@@ -125,7 +125,7 @@ const payload = {
       category: e.category ?? (p ? p.category : null),
     };
   }),
-  // Coefficients, the V7 and V8 contrast and the resample spread of the board model, so the page
+  // Coefficients, the v9 and v10 contrast and the resample spread of the board model, so the page
   // can read them without recomputing anything.
   refit: radar.refit,
   // The input snapshot itself, verbatim and inert: plain data for replay.js,
@@ -191,7 +191,7 @@ const lines = [
   `tideline: input ${resolve(inputFile)} (as_of ${radar.summary.as_of})`,
   `tideline: ${boardRows.length} board rows, ${radar.summary.watchlist_on_board}/${snap.watchlist.length} watchlist rows covered, ${radar.rows.filter((r: { on_watchlist: boolean }) => !r.on_watchlist).length} candidates beyond the watchlist, ${radar.summary.excluded} excluded`,
   `tideline: main model REFIT (ridge diag(0,3,3,10,...), 20 solves, the first unweighted); legacy TVL x c^w x s^(1-w) is the benchmark (${radar.validation.chosen}, e=${radar.validation.metrics.find((mm: { name: string }) => mm.name === radar.validation.chosen)?.e}), output ${resolve(out)}`,
-    `tideline: refit ${radar.refit.training_rows} training rows (V7 ${radar.refit.training_rows_v7}); contrast family V7/V8 ${radar.refit.contrast.family.v7.median_exp}/${radar.refit.contrast.family.v8.median_exp}, dated V7/V8 ${radar.refit.contrast.dated.v7.median_exp}/${radar.refit.contrast.dated.v8.median_exp}`,
+    `tideline: refit ${radar.refit.training_rows} training rows (${radar.refit.test_rows} test rows); contrast family v9/v10 ${radar.refit.contrast.family.v9.median_exp}/${radar.refit.contrast.family.v10.median_exp}, dated v9/v10 ${radar.refit.contrast.dated.v9.median_exp}/${radar.refit.contrast.dated.v10.median_exp}`,
   `tideline: dashboard ${dash.length} file(s), screenshots ${shots.length} image(s), dossier ${dossier.built ? `${dossier.bytes} bytes` : `skipped (--preview)`}`,
 ] ;
 process.stdout.write(lines.join("\n") + "\n");

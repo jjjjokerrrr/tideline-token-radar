@@ -127,6 +127,15 @@ interface ClassSpec {
 // a token exist. No rate is assumed to be real: the only numbers are the stated
 // paper assumptions.
 const CLASS: Record<Family, ClassSpec> = {
+  general: {
+    metric: "recorded balance",
+    path: "Read the terms and the channel that publishes them.",
+    sim: (c) => `Paper walk: book ${c.cap} for ${c.days} days against the recorded balance, opening ${c.openOps} simulated transactions; every figure is a conditional trial, not a real position.`,
+    ledger: "Ledger: the limit, the unit and the channel checked",
+    stop: "Stop if the terms name no unit",
+    post: "Confirm the same channel still publishes the limit, the unit and who may claim",
+    daily_log: false, extra_docs: true,
+  },
   basis: {
     metric: "hedged notional",
     path: "Read basis terms; name the hedged leg.",
@@ -402,7 +411,7 @@ export function buildFarmSteps(row: Row): FarmStep[] {
       });
   d.push({
     stop: "Stop if the clause names no unit or date.",
-    text: "Log the official clause: unit (" + ck.unit + "), cut-off, who qualifies.",
+    text: "Log the official clause: unit (" + ck.unit + "), cut-off, who qualifies, and whether this activity counts in that unit for this address. Do not assume it is open.",
     day: "same day",
     brief: (basisOf(row, ck.unit) === "identity" ? "Verify issuer and eligibility: unit " + ck.unit + ", cut-off, who qualifies" : basisOf(row, ck.unit) === "unit" ? "Log a denominator first: unit " + ck.unit + ", cut-off, who qualifies" : basisOf(row, ck.unit) === "proxy" ? "Check hedged notional terms before assuming parity: unit " + ck.unit : "Log the clause: unit " + ck.unit + ", cut-off, who qualifies"),
     stopBrief: "Clause names no unit or date",
@@ -411,33 +420,35 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     stop: "Stop: " + ck.exit + ".",
     text: c.path + " " + ck.prove + " Log " + ck.rec + " for " + row.name + ".",
     day: "same day",
-    brief: row.name + ': ' + ck.rec,
+    brief: row.name + " · " + ck.rec,
     stopBrief: ck.exit,
   });
+  const fam = familyOf(row);
   d.push({
     stop: "Stop if a step asks for a signature.",
-    text: c.sim({ cap, capNum: f.simulated_capital_usd, days, cash, openOps, name: row.name, tvl, n }),
+    text: c.sim({ cap, capNum: f.simulated_capital_usd, days, cash, openOps, name: row.name, tvl, n }).replace("1 simulated transactions", "1 simulated transaction") + " Paper only: " + SIM[fam] + ".",
     day: "day 0",
-    brief: "Paper " + cap + " · 30d · " + SIM[familyOf(row)],
-    live: "Paper {CAP} · 30d · " + SIM[familyOf(row)],
+    brief: "Paper " + cap + " · 30d · " + SIM[fam],
+    live: "Paper {CAP} · 30d · " + SIM[fam],
     stopLive: "A step asks for a signature",
     stopBrief: "A step asks for a signature",
   });
-  const d7 = chg == null ? "7d missing, not zero" : "7d base " + sign(chg);
+  const d7 = chg == null ? "7d missing, not zero" : "7d base " + sign(chg), exitStop = EXIT_STOP[fam];
   d.push({
-    stop: "Stop if no rule, unit or date is logged.",
-    text: c.ledger.replace(/\.$/, "") + "; " + d7 + "; D7 " + dayJoin + " · D30 " + dayMonth + ".",
+    stop: "Stop if " + exitStop[0].toLowerCase() + exitStop.slice(1) + ".",
+    text: c.ledger.replace(/\.$/, "") + "; " + d7 + "; D7 " + dayJoin + " · D30 " + dayMonth + ". Paper exit: " + paper(EXIT[fam], f.simulated_capital_usd) + ".",
     day: "Day 7, Day 30",
-    brief: "Log " + ck.unit + "; re-read D7 " + dayJoin + " and D30 " + dayMonth,
-    stopBrief: "No rule, unit or date logged",
+    brief: "Log " + ck.unit + "; " + paper(EXIT[fam], f.simulated_capital_usd),
+    live: "Paper · " + EXIT[fam],
+    stopBrief: exitStop,
+    stopLive: exitStop,
   });
   d.push({
     stop: "Stop on unverified address, terms or fee.",
-    text: "If issued: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + "; verify the official address, who qualifies and the fee; net vs " + total + ".",
+    text: "If issued: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + ". After confirming the official contract and eligibility, multiply unlocked units by the bid and subtract the cost once; fees are already inside " + total + ".",
     day: "If issued",
-    brief: "If issued: address, who qualifies, fee; net vs " + total,
-    live: "If issued: address, who qualifies, fee; net vs {COST}",
-    stopLive: "Unverified address, terms or fee",
+    brief: "If issued: address, who qualifies; unlocked units × bid vs " + total,
+    live: "If issued, verify contract & eligibility. Unlocked units × bid vs {COST}",
     stopBrief: "Unverified address, terms or fee",
   });
   if (guard) d[0].text = "Verify first: " + row.name + " (" + chain + ") carries a review flag. " + guard + " Stop if a record names another asset. " + d[0].text;
@@ -451,7 +462,7 @@ export function buildFarmSteps(row: Row): FarmStep[] {
 export function boardLine(s: FarmStep): string {
   const stop = String(s.stop || "").replace(/^\s*stop\s*[:\u2014\u2013-]?\s*/i, "").replace(/\.$/, "");
   const fee = s.paper_fee_usd ?? 0, ops = s.paper_ops ?? 0;
-  const line = `${s.text} ${s.day ? `(${s.day}) ` : ""}$0 real, ${s.minutes} min.${ops ? ` Paper: ${ops} simulated transactions, ${money(fee)} fee.` : " No simulated transaction."} Stop: ${stop}.`;
+  const line = `${s.text} ${s.day ? `(${s.day}) ` : ""}$0 real, ${s.minutes} min.${ops ? ` Paper: ${ops} simulated transaction${ops === 1 ? "" : "s"}, ${money(fee)} fee.` : " No simulated transaction."} Stop: ${stop}.`;
   const clipped = line.length > 600 ? `${line.slice(0, 597).trimEnd()}...` : line;
   return clipped.length < 20 ? `${clipped} Approx. ${s.minutes} min, $0 read-only.` : clipped;
 }
@@ -463,31 +474,91 @@ export function boardLine(s: FarmStep): string {
 
 // Read-only paper checks. Each says what to look at, what to write down and what
 // would make the reader stop. Nothing here is an activity, a fee or a reward.
+// One paper action per family: what the reader books on paper, and in which unit.
 const SIM: Record<Family, string> = {
-basis: "Log hedge leg and funding sign",
-curator: "Split across two vaults, log operators",
-allocator: "Book venues by cap headroom",
-lending: "Check supply cap, then exit room",
-dex: "Log band depth and slippage",
-vault: "Log assets, fee and queue slot",
-yield: "Match receipts to one underlying",
-rwa: "Test minimum redemption and exit window",
-derivatives: "Book the fill at the mark",
+  bridge: "Walk one route from source to destination on paper",
+basis: "Book the hedge leg and its funding sign",
+curator: "Deposit half each into two vaults of different managers",
+allocator: "Book venues by cap headroom, in venue units",
+lending: "Size a supply only, with no borrow",
+dex: "Quote one equal notional on both routes",
+vault: "Book assets, fee and queue slot",
+yield: "Match each receipt to one underlying",
+rwa: "Take the NAV, book subscription units",
+derivatives: "Book the fill at the published mark",
 stable: "Compare reserve with issued supply",
-chain: "Log fee token and validator count",
-prediction: "Log resolution source and settle date",
+chain: "Read the fee token and the validator set",
+prediction: "Track the settled result and any dispute only",
 anchor_btc: "Match wrapped supply to one ledger",
-otc: "Log quoted size and who quotes",
-payments: "Book spend in the settlement asset",
-insurance: "List covered events, log the reserve",
-governance: "Log quorum and who may vote",
-card: "Book spend in the settlement asset",
+otc: "Book the size the named desk quotes",
+payments: "Read the settlement unit, then book one payment",
+insurance: "List covered events, book the reserve",
+governance: "Read proposals, quorum and outcome",
+card: "Read merchant eligibility, then book one reward",
 privacy: "Book balances inside the shielded pool",
 indexes: "Rerank at one paper notional",
-general: "Log the limit in its stated unit",
+general: "Book the limit in its stated unit",
 };
 
+// The second paper task: what to review, then how to leave on paper. A row is only
+// ever booked here, never sent; every amount is the simulated capital.
+const EXIT_STOP: Record<Family, string> = {
+bridge: "Delivered amount cannot be matched to the route",
+basis: "Funding erases the simulated spread",
+curator: "The queue blocks the simulated withdrawal",
+allocator: "Venue caps force the withdrawal below plan",
+lending: "Available liquidity cannot cover the exit",
+dex: "The exit quote moves beyond the logged band",
+vault: "The exit queue outlasts the simulated window",
+yield: "Receipts no longer match the named underlying",
+rwa: "Redemption minimum exceeds the test amount",
+derivatives: "Margin or mark prevents the simulated close",
+stable: "The attestation date falls behind the record",
+chain: "A validator change cannot be reconciled",
+prediction: "A dispute leaves the result unresolved",
+anchor_btc: "Backing falls short of the wrapped supply",
+otc: "The desk no longer quotes the logged size",
+payments: "The settled unit differs from the logged one",
+insurance: "Cancelling needs more notice than the window",
+governance: "The published outcome contradicts the tally",
+card: "Merchant eligibility expires before settlement",
+privacy: "The exit route leaves a balance unreadable",
+indexes: "The tracking gap widens past the log",
+general: "The stated unit cannot be read at exit",
+};
+const EXIT: Record<Family, string> = {
+  bridge: "D7 reconcile delivered against sent. D30 exit {PART} and log the fee and wait",
+basis: "D7 re-read funding. D30 unwind {HALF} and log the basis paid",
+curator: "D7 check borrower concentration. D30 exit {HALF} and log queue time",
+allocator: "D7 re-check venue caps. D30 withdraw {HALF} and log headroom",
+lending: "D7 re-check the supply cap. D30 read the withdrawable amount",
+dex: "D7 re-quote both routes. D30 exit {PART} and log the spread",
+vault: "D7 re-read fee and queue. D30 exit {PART} and log queue days",
+yield: "D7 re-match receipts. D30 exit {PART} and log the credited unit",
+rwa: "D7 find the holder record date. D30 redeem {PART} and log days to cash",
+derivatives: "D7 re-check margin and mark. D30 close {PART} at the mark",
+stable: "D7 re-read the attestation. D30 redeem {PART} and log settlement days",
+chain: "D7 re-read the validator set. D30 log any validator change",
+prediction: "D7 re-read the rules. D30 log resolution or dispute",
+anchor_btc: "D7 re-check backing. D30 redeem {PART} and log attestation age",
+otc: "D7 re-read the quote. D30 close {PART} and log the desk fee",
+payments: "D7 re-read fees. D30 send {PART} on paper and log the settled unit",
+insurance: "D7 re-read covered events. D30 cancel {PART} and log the notice",
+governance: "D7 re-check quorum. D30 log the proposal outcome",
+card: "D7 re-read the fee schedule. D30 spend {PART} on paper and log fees",
+privacy: "D7 re-read the exit route. D30 exit {PART} and log the shielded balance",
+indexes: "D7 re-read constituents. D30 exit {PART} and log the tracking gap",
+general: "D7 re-read the limit. D30 exit {PART} and log the stated unit",
+};
+
+// The paper amounts used in the default copy; the page swaps in its own capital.
+const paperAmounts = (capNum: number) => ({ HALF: money(cents(capNum / 2)), PART: money(cents(capNum / 4)) });
+const paper = (text: string, capNum: number) => {
+  const a = paperAmounts(capNum);
+  return text.replace(/\{(HALF|PART|CAP)\}/g, (_, k) => (k === "CAP" ? money(capNum) : a[k as "HALF" | "PART"]));
+};
 const CHECK: Record<Family, { obj: string; rec: string; exit: string; tx: number; unit: string; prove: string }> = {
+  bridge: { obj: "the source and destination chain on the recorded route and its delivered amount", rec: "route, delivered unit and any wait at the destination, per read", exit: "the delivered amount cannot be matched to one route", tx: 4, unit: "delivered volume", prove: "Walk one recorded route from source to destination, then log the delivered unit and the wait at each end" },
 basis: { obj: "the hedge leg named in the terms and its funding figure", rec: "basis in % and the funding sign, per read", exit: "the hedge leg or the published basis disappears", tx: 5, unit: "hedged notional" , prove: "Set the hedge leg and its funding figure side by side; log basis per read and the sign of the funding." },
 curator: { obj: "each vault's largest single borrower and its reported limit", rec: "largest borrower share of the vault, in %", exit: "one borrower passes the stated limit", tx: 4, unit: "vault balances" , prove: "Split the vault into two groups by manager; log each manager's limit and the largest borrower inside it." },
 allocator: { obj: "the named venues, their caps and what share the record shows", rec: "venue name, balance and cap headroom, per read", exit: "a venue appears that the record does not name", tx: 4, unit: "venue balance" , prove: "List each venue with its cap; log balance against cap headroom so an unnamed venue shows up." },

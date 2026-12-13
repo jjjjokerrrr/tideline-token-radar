@@ -139,15 +139,15 @@ const result = {
     excluded: radar.summary.excluded,
     priced_library: radar.summary.library,
     training_rows: radar.refit.training_rows,
-    training_rows_v7: radar.refit.training_rows_v7,
+    test_rows: radar.refit.test_rows,
     symbol_rule_dropped: radar.refit.symbol_rule.dropped,
     sample_ranked: ranked.length,
     sample_controls: controls.length,
   },
   contrast: {
     timing: "each score is exp(median |ln(predicted/actual)|), with the 80th percentile and the within-fold order hits",
-    family: { v7: radar.refit.contrast.family.v7, v8: radar.refit.contrast.family.v8 },
-    dated: { v7: radar.refit.contrast.dated.v7, v8: radar.refit.contrast.dated.v8, blocks: radar.refit.contrast.dated.blocks },
+    family: { v9: radar.refit.contrast.family.v9, v10: radar.refit.contrast.family.v10 },
+    dated: { v9: radar.refit.contrast.dated.v9, v10: radar.refit.contrast.dated.v10, blocks: radar.refit.contrast.dated.blocks },
   },
   selection_basis: {
     axes: [

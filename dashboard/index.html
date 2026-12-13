@@ -1,26 +1,28 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><title>Tideline · Token launch radar</title>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>Tideline · token launch radar</title>
 <link rel=stylesheet href=app.css></head><body>
 <header class=bar><div class=barin>
-<span class=logo><svg width=26 height=18 viewBox="0 0 26 18" aria-hidden=true fill=none stroke=#84edcf stroke-width=1.6 stroke-linecap=round><path d="M1 5c3-3 5 3 8 0s5 3 8 0 5 3 8 0M1 9c3-3 5 3 8 0s5 3 8 0 5 3 8 0M1 13c3-3 5 3 8 0s5 3 8 0 5 3 8 0"/></svg>Tideline</span>
-<nav class=nav aria-label=Sections><button class=tab data-page=board aria-current=page>Radar</button><button class=tab data-page=model>Model checks</button><button class=tab data-page=records>Records</button></nav>
-<span class=offline><i aria-hidden=true></i>Offline</span><span class=asof id=asof></span>
+<span class=logo><svg width=28 height=18 viewBox="0 0 28 18" aria-hidden=true fill=none stroke=#6fe3c0 stroke-width=1.6 stroke-linecap=round><path d="M1 4c2.6-2.6 4.4 2.6 7 0s4.4 2.6 7 0 4.4 2.6 7 0 4 2.2 5 .4"/>
+<path d="M1 9c2.6-2.6 4.4 2.6 7 0s4.4 2.6 7 0 4.4 2.6 7 0 4 2.2 5 .4"/>
+<path d="M1 14c2.6-2.6 4.4 2.6 7 0s4.4 2.6 7 0 4.4 2.6 7 0 4 2.2 5 .4"/></svg>Tideline</span>
+<nav class=nav aria-label=Sections><button class=tab data-page=board aria-current=page>Radar</button><button class=tab data-page=model>Model lab</button><button class=tab data-page=records>All records</button></nav>
+<span class=offline><i aria-hidden=true></i>Offline · <time id=asof></time></span>
 </div></header>
-<main id=main><section id=board>
-<div class=banner id=banner></div>
-<div class=checks id=checks></div>
-<div class=bar2>
-<input id=q type=search placeholder="Name, slug, category, chain" aria-label="Search">
-<select id=cat aria-label=Category></select><select id=chain aria-label=Chain></select>
-<select id=action aria-label=Action></select>
-<button id=watch class=tog aria-pressed=false>★ Watchlist</button>
-<button id=clear>Clear</button><button id=export>Export</button><span id=count class=count></span>
+<main><section id=board>
+<div id=banner class=banner></div>
+<div id=checks class=checks role=status></div>
+<div class=bar2><input id=q type=search placeholder="Search protocols" aria-label="Search protocols">
+<select id=cat aria-label=Category></select><select id=chain aria-label=Chain></select><select id=action aria-label=Action></select>
+<button id=watch class=tog aria-pressed=false>☆ Watchlist</button><button id=clear class=tog>Clear</button><button id=export class=tog>Export ↓</button>
 </div>
-<div class=pool><label for=pool>Assumed pool</label><input id=pool type=range min=0 max=10 step=0.1 value=1 aria-label="Assumed pool, percent of conditional value">
-<b id=poolv>1%</b><button id=mode class=tog aria-pressed=false>Values → Paper test</button><span id=stats class=stats></span><button id=reset class=tog>Reset scenario</button></div>
-<div class=split><div class=tablecol><table class=grid id=grid><thead id=head></thead><tbody id=body></tbody></table></div><aside id=side class=side></aside></div>
-<p class="empty" id=empty hidden>No row matches. Clear the filters to see all 207 candidates.</p>
-<button class=up id=up hidden>Back to top</button>
+<div class=pool><button id=values class=tog aria-pressed=true>Value ranks</button><button id=mode class=tog aria-pressed=false>Farm test</button>
+<span id=count class=count></span><label for=pool>Reward pool</label><input id=pool type=range min=0 max=10 step=0.1 value=1>
+<output id=poolv for=pool></output><span id=stats class=stats></span><button id=reset class=tog>Reset inputs</button></div>
+<div class=split><div class=tablecol><table id=grid class=grid><thead id=head></thead><tbody id=body></tbody></table></div>
+<aside id=side class=side></aside></div>
+<p id=empty class=empty hidden>No protocol matches. Clear the filters or widen the pool.</p>
+<button id=up class=tog hidden>Back to top ↑</button>
 </section><section id=other hidden></section></main>
 <script src=../data.js></script><script src=replay.js></script><script src=marker.js></script><script src=app.js></script><script src=views.js></script>
 </body></html>

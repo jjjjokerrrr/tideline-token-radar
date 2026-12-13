@@ -1,199 +1,187 @@
-(function(){
-const T=window.T;
-const usd=(v)=>T.usd(v),cash=(v)=>T.cash(v),esc=(v)=>T.esc(v);
-const name=(r)=>esc(r.name)+(r.on_watchlist?' <span class=star title=Watchlist>★</span>':"")+(r.scenario&&r.scenario.guard?' <span class=flag title="Review flag">!</span>':"");
-const peers=(r)=>(r.refit&&r.refit.comparables)||[];
-const txt=(r)=>{const s=r.scenario||{};return(s.decision_reason||"")+(s.guard?" · "+s.guard:"");};
-function bar(r){
-const i=T.list.findIndex((x)=>x.slug===r.slug);
-const prev=i>0?T.list[i - 1]:null,next=i>=0&&i<T.list.length - 1?T.list[i+1]:null;
-return'<div class=vbar><button data-back=1>← Back to radar</button><span class=vgrow></span>'+
-'<button data-open='+esc(prev?prev.slug:"")+(prev?"":" disabled")+'>↑ Previous</button>'+
-'<button data-open='+esc(next?next.slug:"")+(next?"":" disabled")+'>Next ↓</button>'+
-'<span class=vhint>Esc returns</span></div>';
-}
-function head(r){
-const sc=r.scenario||{},days=r.age&&r.age.status==="known"?Math.round(r.age.days):"not recorded";
-const chg=r.raw.change_7d==null?"not recorded":(r.raw.change_7d>0?"+":"")+r.raw.change_7d.toFixed(2)+"%";
-return'<header class=vhead><div><p class=vex>'+esc(r.category||"no category")+" · "+esc((r.chains||[]).join(", ")||"unrecorded")+"</p>"+
-"<h1>"+name(r)+"</h1><p class=vex>"+esc(r.slug)+" · snapshot rank #"+r.rank+"</p></div>"+
-'<div class=vbig><span>Conditional value</span><b>'+usd(r.value)+"</b><i>rank #"+r.pos+" of "+T.rows.length+"</i></div>"+
-'<div class=vstats><p><span>TVL</span><b>'+usd(r.t)+"</b></p><p><span>7-day</span><b>"+chg+"</b></p><p><span>Tracked</span><b>"+(typeof days==="number"?days+" days":days)+"</b></p></div>"+
-'<div class=vact>'+T.tag(r)+"<p>"+esc(txt(r))+"</p></div></header>";
-}
-const tone=(r)=>{
-const im=T.rp.by[r.slug]&&T.rp.by[r.slug].impact;
-return'<p class=vnote tone>'+(im?'Snapshot without '+esc(im.slug)+' → '+usd(im.value)+' · rank #'+im.rank:'Cross-sector fit only')+'</p>'+
-'<p>Band '+r.p10+'–'+r.p90+' · top 10 in '+r.top10+'/120</p></section>';
-};
-function model(r){
-const pe= peers(r).slice(0,3).map((c)=>'<tr><td>'+ esc(c.name) +'<td class=r>'+ usd(c.tvl_usd) +'<td class=r>'+ usd(c.mcap_usd) +'<td class=r>'+ (c.tvl_usd > 0?(c.mcap_usd / c.tvl_usd).toFixed(3):'—') +'</tr>').join('');
-const pn=r.peers===0?'no same-sector record':(r.peers+' refs'+(r.gap!=null?', nearest at ×'+Number(r.gap).toFixed(2):''));
-return'<section class=vcard><h2>What sets the value</h2><p class=vlink>Model checks: <button data-page=model>tests and folds</button></p>'+
-'<p class=vform>'+usd(r.base)+' × <b>G</b> '+Number(r.g).toFixed(4)+' × <b>M</b> '+Number(r.m).toFixed(4)+' ≈ <strong>'+usd(r.value)+'</strong></p>'+
-'<p class=vnote>G is the clipped 7-day factor and M the tracked-age factor; both are exploratory choices on this snapshot.</p>'+
-'<p>Snapshot peers: '+esc(pn)+'</p>'+(pe?'<table class=vmini><tr><th>Comparable<th class=r>TVL<th class=r>Cap<th class=r>Cap/TVL</th>'+pe+'</table>':'')+
-tone(r);
-}
-function steps(r){
-const live=window.paperSteps(r,T.s),raw=r.farm_steps||[];
-const list=raw.map((st,i)=>{
-const L=live[i],ops=st.paper_ops?' · '+st.paper_ops+(st.paper_ops===1?' op · ':' ops · ')+cash(L.fee):'';
-return'<li><span class=vnum>'+(i+1)+'</span><div class=vstep><p><b>'+esc(L.brief)+'</b></p><p class=vstop>Stop: '+esc(L.stop)+'</p><details><summary>Snapshot notes</summary><p>'+esc(st.text)+'</p><p class=vnote>'+esc(st.stop)+'</p></details></div><div class=vmeta><span>'+esc(st.day||st.phase)+'</span><span>'+st.minutes+' min'+ops+'</span></div></li>';
-}).join('');
-return'<section class=vcard vplan><h2>7-step paper plan</h2><p class=vnote>'+raw.reduce((acc,x)=>acc+x.minutes,0)+' min, $0 paid · stop at the first failed check.</p><ol class=vsteps>'+list+'</ol></section>';
-}
-function field(id,label,v,step){
-return'<label><span>'+label+'</span><input id="'+id+'" type=number step="'+step+'" value="'+esc(v==null?"":v)+'"></label>';
-}
-function scenario(r){
-const s=T.s,own=s.tvl&&s.tvl[r.slug]!=null?s.tvl[r.slug]:r.t;
-const basis=(r.scenario&&r.scenario.trial&&r.scenario.trial.basis)||"unit";
-return'<section class=vcard><h2>Linked scenario</h2><p class=vnote>Edits apply to the whole board and come back with you. TVL applies to this protocol only.</p>'+
-'<div class=vgrid>'+field("v-tvl","TVL $ (this row)",own,1)+field("v-pool","Pool %",s.pool,0.1)+field("v-elig","Eligible % TVL",s.eligible,1)+
-field("v-cap","Capital $",s.capital,50)+field("v-hour","Study $/h",s.hour,5)+field("v-apr","Carry %/yr",s.apr,0.5)+field("v-fee","Fees $",s.fee,1)+'</div>'+
-'<p class=vrow><button data-preset=orig>Original TVL</button><button data-preset=double>Double TVL</button><button data-preset=zero>Zero pool</button><button data-preset=five>5% pool</button><button data-preset=reset>Reset all</button></p>'+
-(basis==="proxy"?'<p class=vrow><label class=vchk><input id=v-notional type=checkbox'+(s.notional?" checked":"")+'> Treat '+esc(r.scenario.trial.unit)+' as a 1:1 TVL basis (assumption, off by default)</label></p>':"")+
-'</section>';
-}
-function trial(r){
-const b=r.bill||{},tr=(r.scenario||{}).trial||{};
-const cell=(k,v)=>'<div class=vt><span>'+k+'</span><b>'+v+'</b></div>';
-const head2='<h2>Paper trial</h2><p class=vnote>Unit '+esc(tr.unit||'—')+'. Pool '+Number(T.s.pool).toFixed(1)+'% and eligible '+T.s.eligible+'% of TVL are assumptions. Nothing is paid and no reward is known.</p>';
-if(b.blocked)return'<section class=vcard>'+head2+'<div class=vgrid2>'+cell('Full paper cost',cash(b.cost))+'</div><p class=vbad>'+esc(b.blocked)+'</p><p class=vnote>Time, capital and fees; no share or net until settled.</p></section>';
-const mins=(r.farm_steps||[]).reduce((a,x)=>a+x.minutes,0);
-const study=Math.round(mins * T.s.hour / 60 * 100) / 100,carry=Math.round(T.s.capital * 30 * T.s.apr / 36500 * 100) / 100;
-return'<section class=vcard>'+head2+'<div class=vgrid4>'+cell('Study',cash(study))+cell('Carry + fees',cash(carry+T.s.fee))+cell('Total cost',cash(b.cost))+cell('Gross',cash(b.gross))+
-cell('Net','<span class="'+(b.net>=0?'pos':'neg')+'">'+cash(b.net)+'</span>')+cell('Break-even pool',Number(b.need.toPrecision(4))+'%')+cell('Share',Number((b.share*100).toPrecision(4))+'%')+cell('Refits covering',b.cover+'/120')+'</div>'+
-'<p class=vnote>Half pool '+cash(b.stress)+' · net/h '+cash(b.netHour)+' · 0 reward '+cash(b.noReward)+'</p>'+
-'<p class=vnote>Gross = value × pool × share. Share = capital / (capital + eligible TVL).</p></section>';
-}
-function detail(root){
-const r=T.rows.find((x)=>x.slug===T.slug)||T.list.find((x)=>x.slug===T.slug)||null;
-if(!r){root.innerHTML='<p class=vbad>That protocol is not on the board. <button data-back=1>Back to radar</button></p>';return;}
-root.innerHTML='<div class=vdetr>'+bar(r)+head(r)+'<div class=vcols><div class=vcol>'+model(r)+scenario(r)+"</div><div class=vcol>"+trial(r)+steps(r)+"</div></div></div>";
+(()=>{
+"use strict";
+const T=window.T,{usd,cash,esc,short,tag}=T;
+const f4=v=>Number(v).toFixed(4),pct=v=>(v*100).toPrecision(5)+"%";
+
+const row=(k,v,cls)=>'<div class="vrow"><span>'+k+"</span><b"+(cls?' class="'+cls+'"':"")+">"+v+"</b></div>";
+
+const head=labels=>"<tr>"+labels.map(l=>"<th>"+esc(l)+"</th>").join("")+"</tr>";
+const cells=values=>"<tr>"+values.map(c=>"<td>"+(c?.html??esc(c))+"</td>").join("")+"</tr>";
+const card=(title,html)=>"<section class=vcard>"+(title?"<h2>"+esc(title)+"</h2>":"")+html+"</section>";
+const intro=(title,caption,stats)=>"<div class=vbar><button class=tog data-back=1>← Radar</button><span class=grow></span></div>"+
+"<header class=vhead><div><h1>"+esc(title)+"</h1><p>"+esc(caption)+"</p></div><div><p class=small>"+esc(stats)+"</p></div></header>";
+const NAME={category:"Sector out",family:"Name buckets",dated:"Later listings",first:"First chain out"};
+const MODS={tvl:"TVL only",prior:"No first",noG:"No 7D",noM:"No age",bare:"No 7D/age",full:"Radar"};
+const MODE=Object.keys(MODS);
+const err=x=>Math.max(x.full/x.actual,x.actual/x.full).toFixed(2)+"×";
+const num=x=>Number.isFinite(x)?""+x:"—";
+const lowOf=t=>Math.min(...MODE.map(k=>Number.isFinite(t[k]?.median)?t[k].median:Infinity));
+const detail=(root,keep=false)=>{
+const r=T.rows.find(x=>x.slug===T.slug)||T.list[0];
+if(!r){root.innerHTML="<p>No protocol is selected.</p>";return;}
+const f=r.fit||{},s=r.scenario||{},at=T.list.findIndex(x=>x.slug===r.slug);
+const prev=at>0?T.list[at-1]:null,next=at>=0&&at<T.list.length-1?T.list[at+1]:null;
+const moved=f.rank!==r.pos?" · was #"+f.rank+" in the snapshot":"";
+const chg=r.raw.change_7d==null?"n/a":(r.raw.change_7d>0?"+":"")+r.raw.change_7d.toFixed(2)+"%";
+const days=r.age.status==="known"?Math.round(r.age.days)+" days tracked":"n/a";
+const base=usd(r.base/Math.exp(r.sc+r.fc)),first=r.first||(r.chains&&r.chains[0])||"";
+const factor=(label,value)=>"<tr><th>"+label+"</th><td>"+value+"</td></tr>";
+const cards=card("From TVL to cap",'<table class=mini>'+
+factor("TVL and chain width",base)+factor("Sector","×"+f4(Math.exp(r.sc)))+
+factor("First listed · "+esc(first||"none"),"×"+f4(Math.exp(r.fc)))+
+factor("7D growth","×"+f4(r.g))+factor("Tracked days","×"+f4(r.m))+
+'<tr class=tot><th>Market cap if issued</th><td>'+usd(r.value)+"</td></tr></table>"+
+'<p class=small>Fitted factors are rounded. List order matters. Unseen labels use ×1.</p>')+
+card("Evidence in the snapshot",row("Without the first chain",usd(f.prior)+" · #"+f.prev)+row("Rank band · middle 80%",f.p10+" – "+f.p90)+
+row("Top 10 in 120 refits",(f.top10||0)+"/120")+row("Peer error replay · middle 50%",usd(f.lo)+" – "+usd(f.hi))+
+row("Sector peers",f.peers?f.peers+" · nearest "+Number(f.gap).toFixed(1)+"× TVL":"none",f.peers<3||f.gap>3?"warn":"")+
+(f.impact?row("Largest shift if removed",esc(f.impact.slug)+" · "+usd(f.impact.value)+" #"+f.impact.rank):"")+
+peers(r)+'<button class=cta data-page=model>Model lab →</button>');
+const b0=r.bill,u=T.s,sign=n=>n>=0?"pos":"neg";
+const tiles=card("Farm economics",'<p class=small>Simulated in '+esc(s.trial.unit)+" · pool "+u.pool+"% · eligible "+u.eligible+"%.</p>"+
+(b0.blocked?row("Cost",cash(b0.cost))+row("Paused",esc(s.guard||"no unit or proxy off"),"warn")
+:'<div class=vtiles>'+[["Share",pct(b0.share)],["Gross",cash(b0.gross)],["Net",cash(b0.net),sign(b0.net)],
+["Need %",b0.need.toFixed(2)+"%"],["Hours",b0.hours.toFixed(2)],["Time cost",cash(b0.hours*u.hour)],
+["Carry",cash(u.capital*30*u.apr/36500)],["Fee",cash(u.fee)],["Cost",cash(b0.cost)],
+["Zero reward",cash(b0.noReward),"neg"],["Half pool",cash(b0.stress),sign(b0.stress)],
+["Low cap",cash(r.lowNet),sign(r.lowNet)]].map(t=>'<div class=vtile><small>'+t[0]+'</small><b class="'+(t[2]||"")+'">'+t[1]+"</b></div>").join("")+"</div>")+
+'<p class=small>Share = capital / (capital + eligible TVL). Gross = cap × pool × share. Rewards are hypothetical.</p>');
+const plan=paperSteps(r,T.s),done=((T.done??={})[r.slug]??=[]);
+const steps=card('', '<h2>7-step farm plan <span id=v-progress></span></h2><p class=small>'+r.farm_steps.reduce((n,x)=>n+x.minutes,0)+' minutes · $0 paid · steps 5 and 6 are simulated · any stop ends the route.</p><ol class=vsteps>'+
+r.farm_steps.map((st,i)=>{const q=plan[i]||{},ops=st.paper_ops||0;
+return '<li><input type=checkbox data-done='+i+(done[i]?" checked":"")+' aria-label="Step '+(i+1)+' checked on paper"><details><summary><span class=no>'+(i+1)+'</span><span class=task>'+esc(q.brief||st.brief||st.text)+'</span><span class=stop>Stop: '+esc(q.stop||st.stop)+'</span>'+
+'<span class=when>'+esc(st.day)+" · "+st.minutes+" min"+(ops?" · "+ops+" sim · "+cash(q.fee):"")+"</span></summary>"+
+'<p class=small>Snapshot notes: '+esc(st.text)+"</p></details></li>";}).join("")+"</ol>");
+
+const shell=()=>'<div id=v-top></div><div class=vcols><div class=vcol><div class=vcol id=v-facts></div>'+scenario(r)+'</div><div id=v-out class=vcol></div></div>';
+if(!keep||!root.querySelector("#v-facts"))root.innerHTML=shell();
+const back=esc(prev?prev.slug:r.slug),ahead=esc(next?next.slug:r.slug),dis=on=>on?"":" disabled";
+root.querySelector("#v-top").innerHTML=`<div class="vbar"><button class=tog data-back=1>← Radar</button><span class=grow></span>
+<button class="tog" data-open="${back}"${dis(prev)}>← Previous</button>
+<button class="tog" data-open="${ahead}"${dis(next)}>Next →</button></div>
+<header class=vhead><div><p class=eyebrow>${esc((r.category||"—")+" · "+(first||"—"))}</p><h1>${esc(r.name)}${r.on_watchlist?" ★":""}</h1></div>
+<div><p class=rank>Rank #${r.pos} of ${T.rows.length}${moved}</p><p class=big>${usd(r.value)} <small>Market cap if issued</small></p></div>
+<div><p class=small>TVL ${usd(r.t)} · 7D ${chg} · ${days}</p></div></header>`;
+root.querySelector("#v-facts").innerHTML=cards;
+root.querySelector("#v-out").innerHTML=tiles+steps;
+progress(root,r);
 bind(root,r);
+};
+const peers=r=>{
+const list=(r.refit?.comparables)??[];
+if(r.fit&&!r.fit.peers)return '<p class=small>No marked training peer in this sector.</p>';
+if(!list.length)return "";
+return "<table class=mini>"+head(["Comparable","TVL","Cap","Cap ÷ TVL"])+list.slice(0,3).map(c=>cells([c.name,short(c.tvl_usd),short(c.mcap_usd),(c.mcap_usd/c.tvl_usd).toFixed(2)])).join("")+"</table>";
+};
+T.view=(page,root)=>(page==="detail"?detail(root):page==="model"?lab(root):records(root));
+const FIELDS=[["v-tvl","TVL $","tvl",1,1e14],["v-pool","Pool %","pool",0,10],["v-elig","Eligible %","eligible",0.01,100],
+["v-cap","Capital $","capital",1,1e9],["v-hour","Time $/h","hour",0,1000],["v-apr","Carry %/yr","apr",0,100],["v-fee","Fees $","fee",0,1e6]];
+const PRESETS=[["orig","Original TVL"],["double","2× TVL"],["zero","0% pool"],["five","5% pool"],["reset","Reset all"]];
+const now=(r,f)=>f[2]==="tvl"?(T.s.tvl[r.slug]??r.t):T.s[f[2]];
+const scenario=r=>{
+const proxy=r.scenario?.trial?.basis==="proxy";
+const field=f=>'<label for="'+f[0]+'">'+f[1]+'<input id="'+f[0]+'" type="number" step="any" min="'+f[3]+'" max="'+f[4]+'" value="'+now(r,f)+'"></label>';
+return '<section class=vcard><h2>Test assumptions</h2><p class=small>TVL affects this row. All other inputs apply across the board.</p>'+
+'<div class=vgrid>'+FIELDS.map(field).join("")+'</div>'+
+(proxy?'<label class=vnot><input id=v-notional type=checkbox'+(T.s.notional?" checked":"")+"> Count hedged notional as the balance, opt-in only</label>":"")+
+'<div class=vbtn>'+PRESETS.map(p=>'<button class=tog data-preset='+p[0]+">"+p[1]+"</button>").join("")+'</div>'+
+'<p class="small vmsg" role=status></p></section>';
+};
+const progress=(root,r)=>{
+const done=T.done[r.slug]??[],left=r.farm_steps.reduce((n,st,i)=>n+(done[i]?0:st.minutes),0);
+const el=root.querySelector("#v-progress");
+if(el)el.textContent="· "+done.filter(Boolean).length+"/7 checked · "+left+" min left";
+};
+const bind=(root,r)=>{
+const box=root.querySelector(".vcols");
+if(!box)return;
+box.onchange=e=>{
+const t=e.target,msg=root.querySelector(".vmsg");
+if(t.id==="v-notional"){T.s.notional=t.checked;T.render();detail(root,true);return;}
+if(t.dataset.done!=null){T.done[r.slug][Number(t.dataset.done)]=t.checked;progress(root,r);return;}
+const f=FIELDS.find(x=>x[0]===t.id);
+if(!f)return;
+const n=Number(t.value);
+if(t.value===""||!Number.isFinite(n)||n<f[3]||n>f[4]){
+t.value=now(r,f);
+if(msg)msg.textContent=f[1]+" must be between "+f[3]+" and "+f[4]+".";
+return;
 }
-const RANGE={pool:[0,10],eligible:[0.01,100],capital:[1,1e9],hour:[0,1000],apr:[0,100],fee:[0,1e6]};
-function readInput(input,key){
-const raw=input.value.trim();
-if(raw==="")return null;
-const v=Number(raw);
-if(!isFinite(v))return null;
-const r=RANGE[key];
-return v>=r[0]&&v<=r[1]?v:null;
-}
-function repaint(root,focusId,caret){
+if(f[2]==="tvl")T.s.tvl[r.slug]=n;else T.s[f[2]]=n;
+if(msg)msg.textContent="";
 T.render();
-T.view("detail",root);
-const el=focusId&&document.getElementById(focusId);
-if(!el)return;
-el.focus();
-if(caret!=null)el.setSelectionRange(caret,caret);
-}
-function bind(root,r){
-const apply=(id,key)=>{
-const el=document.getElementById(id);
-if(!el)return;
-el.oninput=()=>{
-const v=readInput(el,key);
-if(v==null)return;
-T.s[key]=v;
-repaint(root,id,el.selectionStart);
+detail(root,true);
 };
-el.onblur=()=>{if(readInput(el,key)==null){el.value=T.s[key];}};
-};
-apply("v-pool","pool");apply("v-elig","eligible");apply("v-cap","capital");
-apply("v-hour","hour");apply("v-apr","apr");apply("v-fee","fee");
-const tvl=document.getElementById("v-tvl");
-if(tvl){
-tvl.oninput=()=>{
-const raw=tvl.value.trim();
-if(raw==="")return;
-const v=Number(raw);
-if(!isFinite(v)||v<1||v>1e14)return;
-T.s.tvl[r.slug]=v;
-repaint(root,"v-tvl",null);
-};
-tvl.onblur=()=>{
-const v=Number(tvl.value.trim());
-if(!(isFinite(v)&&v>=1&&v<=1e14))tvl.value=r.t;
-};
-}
-const presets=root.querySelectorAll("[data-preset]");
-presets.forEach((b)=>{
-b.onclick=()=>{
+box.onclick=e=>{
+const b=e.target.closest("[data-preset]");
+if(!b)return;
 const k=b.dataset.preset;
+if(k==="reset")T.resetS();
+else{
 if(k==="orig")delete T.s.tvl[r.slug];
 if(k==="double")T.s.tvl[r.slug]=r.raw.tvl_usd*2;
 if(k==="zero")T.s.pool=0;
 if(k==="five")T.s.pool=5;
-if(k==="reset")T.resetS();
-repaint(root,null,null);
-};
-});
-const nt=document.getElementById("v-notional");
-if(nt)nt.onchange=()=>{T.s.notional=nt.checked;repaint(root,"v-notional",null);};
+T.render();
 }
-function auditPage(root){
-const t=T.rp.tests||{},nTr=(T.rp.train||[]).length,rows=(t.category&&t.category.rows)||[];
-const specs=[["tvl","TVL only"],["noG","No G"],["noM","No M"],["bare","Neither"],["full","Radar"]];
-const sets=[["Sector held out","category"],["5 hash buckets","family"],["Later listings","dated"]];
-const miss=(r)=>Math.abs(Math.log(Math.max(1,r.full)/Math.max(1,r.actual)));
-const med=(g,k)=>{const x=t[g]&&t[g][k];return x&&x.n?Number(x.median.toFixed(3)):null;};
-const th=(s)=>`<th class=r>${s}</th>`;
-const head=`<tr><th>Held out<th class=r>n${specs.map((s)=>th(s[1])).join("")}${th("P80")}${th("3×")}${th("Order")}`;
-const body=sets.map(([lab,g])=>{
-const f=t[g]&&t[g].full||{},least=Math.min(...specs.map((s)=>med(g,s[0])).filter((v)=>v!=null));
-const cells=specs.map(([k])=>{const v=med(g,k);return v==null?"<td class=r>—</td>":`<td class="r${v===least?" win":""}">${v.toFixed(3)}×</td>`;}).join("");
-return`<tr><td>${lab}<td class=r>${f.n||0}${cells}<td class=r>${f.p80?f.p80.toFixed(2)+"×":"—"}<td class=r>${f.within3x??"—"}<td class=r>${f.pairs?f.hits+"/"+f.pairs:"—"}</tr>`;
+detail(root);
+};
+};
+
+function lab(root){
+const rp=T.rp??{},tests=rp.tests??{},groups=Object.keys(NAME).filter(k=>(tests[k]?.rows??[]).length);
+if(!groups.length){root.innerHTML="<p>No held-out checks are loaded.</p>";return;}
+const pick=groups.includes(root.dataset.lab)?root.dataset.lab:"category";
+const g=tests[pick],rows=g.rows??[];
+const preds=groups.reduce((n,k)=>n+tests[k].rows.length,0)*MODE.length;
+const table=groups.map(k=>{
+const t=tests[k],lo=lowOf(t),miss=m=>Number.isFinite(t[m]?.median)?t[m].median.toFixed(3)+"×":"—";
+return "<tr"+(k===pick?" class=pick":"")+"><th><button data-lab="+k+">"+esc(NAME[k])+"</button></th>"+
+MODE.map(m=>`<td class="${Number.isFinite(t[m]?.median)&&t[m].median===lo?"good ":""}${m==="full"?"hold":""}">${miss(m)}</td>`).join("")+
+"<td>"+(Number.isFinite(t.full?.p80)?t.full.p80.toFixed(2)+"×":"—")+"</td><td>"+num(t.full?.within3x)+"/"+num(t.full?.n)+"</td><td>"+num(t.full?.hits)+"/"+num(t.full?.pairs)+"</td></tr>";
 }).join("");
-const tbl=(list)=>`<div class=tblwrap><table class=vmini><tr><th>Protocol<th class=r>Fold<th class=r>n<th class=r>Actual<th class=r>TVL only<th class=r>Radar<th class=r>Miss</th>${list.map((r)=>`<tr><td>${esc(r.slug)}<td class=r>${r.fold}<td class=r>${r.nTrain}<td class=r>${T.usd(r.actual)}<td class=r>${T.usd(r.tvl)}<td class=r>${T.usd(r.full)}<td class=r>${Math.exp(miss(r)).toFixed(2)}×</tr>`).join("")}</table></div>`;
-const fold=(lab,g)=>`<details><summary>${lab} · ${(t[g]&&t[g].rows||[]).length} predictions</summary>${tbl(t[g]&&t[g].rows||[])}</details>`;
-const worst=rows.slice().sort((x,y)=>miss(y)-miss(x)).slice(0,5);
-const behind=sets.filter(([lab,g])=>med(g,"full")>med(g,"tvl")).map(([lab])=>lab);
-const loss=behind.length?`Radar misses more than plain log TVL on ${behind.join(" and ")}.`:"Radar beats plain log TVL everywhere.";
-root.innerHTML=`<div class=vdetr><div class=vbar><button data-back=1>← Back to radar</button></div>
-<header class=vhead><div><p class=vex>Model checks</p><h1>Held-out checks</h1><p class=vex>Same-snapshot validation on marked protocols. No launch forecast.</p></div>
-<div class=vstats><p><span>Splits × models</span><b>${sets.length} × ${specs.length}</b></p><p><span>Sectors out</span><b>${new Set(rows.map((r)=>r.category)).size}</b></p><p><span>Full fit</span><b>${nTr}</b></p></div></header>
-<section class=vcard><p class=vnote>Median miss · lower wins</p><div class=tblwrap><table class=vmini>${head}${body}</table></div>
-<p class=vnote>Error is exp(median |log(pred/actual)|); 3× counts rows within three times; Order counts same-fold pairs kept in order; later listings train on earlier dates. ${loss}</p></section>
-<div class=vcols><div class=vcol><section class=vcard><h2>Inside the estimate</h2>
-<p>USD ≈ $10m × exp(fit) × G × M</p><p class=vnote>fit is a Huber ridge on curved log TVL, log(1+chains) and sector, 20 solves.</p>
-<p class=vnote>G = √(1+clip(7d, ±50)/100); M = clip(((180+days)/545)^0.2, 0.8, 1.2); a missing input is 1. Both are exploratory on this snapshot.</p></section></div>
-<div class=vcol><section class=vcard><h2>Sector holdout · largest misses</h2>${tbl(worst)}</section></div></div>
-<section class=vcard><h2>Every held-out prediction</h2>${fold("Sector held out","category")}${fold("5 hash buckets","family")}${fold("Later listings","dated")}</section></div>`;
+const worst=rows.slice().sort((a,b)=>Math.abs(Math.log(b.full/b.actual))-Math.abs(Math.log(a.full/a.actual))).slice(0,5);
+const stats=(rp.train?.length??"—")+" training · "+rows.length+" targets · "+new Set(rows.map(x=>x.fold)).size+" folds · "+preds.toLocaleString("en-US")+" predictions overall";
+root.innerHTML=intro("Held-out checks","Known caps from one snapshot. Exploratory, no launch forecast.",stats)+
+card("Typical miss · lower is better",'<div class=scroll><table class="mini lab"><tr><th>Group</th>'+MODE.map(m=>"<th>"+MODS[m]+"</th>").join("")+"<th>P80</th><th>≤3×</th><th>Order</th></tr>"+table+"</table></div>"+
+'<p class=small>Green marks the lowest median miss = exp(median |ln(pred/actual)|). P80, ≤3× count and same-fold pairs in order refer to Radar. Select a group to inspect it. TVL alone beats Radar on later listings and unseen first chains.</p>')+
+'<div class=vcols>'+card("Inside the fit",'<p class=small>cap ≈ 10M × exp(fit) × G × M</p><ul class=vlist>'+
+"<li>Huber ridge · 20 passes. Features include ln(TVL/1e8) − 0.5 ln(1 + TVL/5e7), ln(1 + chains), sector and first listed chain.</li>"+
+"<li>First chain needs two training slugs. Its effect depends on list order.</li>"+
+"<li>G = √(1 + clip(7D, ±50)/100). M = clip(((180 + days)/545)^0.2, 0.8, 1.2). Days track time listed. Missing inputs use 1.</li>"+
+"<li>For each omitted peer, scale the refit by its actual / predicted cap. Q1–Q3 show spread without guarantees. Ranks use 120 resamples.</li></ul>")+
+card(NAME[pick]+" · largest misses",'<table class=mini>'+head(["Protocol","Actual","Radar","Miss"])+worst.map(x=>cells([x.slug,usd(x.actual),usd(x.full),err(x)])).join("")+"</table>")+"</div>"+
+card(NAME[pick]+" · all "+rows.length+" targets",'<div class=scroll><table class=mini>'+head(["Protocol","Fold","Train","Actual",...MODE.map(m=>MODS[m]),"Miss"])+
+rows.map(x=>cells([x.slug,num(x.fold),num(x.nTrain),usd(x.actual),...MODE.map(m=>usd(x[m])),err(x)])).join("")+"</table></div>");
+root.querySelectorAll("[data-lab]").forEach(b=>(b.onclick=()=>{root.dataset.lab=b.dataset.lab;lab(root);}));
 }
-T.view=(name,root)=>page(name,root||document.querySelector("#other"));
-document.addEventListener("keydown",(e)=>{if(e.key==="Escape"&&T.page!=="board")T.go("board");});
-document.addEventListener("click",(e)=>{
-const b=e.target.closest&&e.target.closest("[data-back]");
-if(b)T.go("board");
-});
 function records(root){
-const ex=(T.D.excluded||[]);
-const marked=ex.filter(x=>x.kind==='has_token'),aside=ex.filter(x=>x.kind!=='has_token');
-let kind='marked';
-const draw=()=>{
-const rows=kind==='marked'?marked:aside;
-root.innerHTML='<div class=vdetr><div class=vbar><button data-back=1>← Back to radar</button></div><header class=vhead><div><p class=vex>Records</p><h1>Not on the radar</h1><p class=vex>A marker is what the snapshot records; a missing marker does not prove a protocol has no token.</p></div></header>'+
-'<div class=vbgrow><button data-kind=marked aria-pressed='+(kind==='marked')+'>Marked · '+marked.length+'</button><button data-kind=aside aria-pressed='+(kind==='aside')+'>Set aside · '+aside.length+'</button><input id=recq type=search placeholder="Name, slug, kind or reason" aria-label="Search records"></div>'+
-'<table class=vmini><tr><th>Protocol<th>Reason<th>Category<th class=r>Cap / TVL<tbody id=recb></tbody></table></div>';
-const body=root.querySelector('#recb'),q=root.querySelector('#recq');
-const rows2=()=>rows.filter(x=>!q.value||(x.name+' '+x.slug+' '+x.kind+' '+(x.reason||'')).toLowerCase().includes(q.value.toLowerCase()));
-const paint=()=>{ body.innerHTML=rows2().map(x=>'<tr><td>'+esc(x.name)+'<td>'+esc(x.kind)+' · '+esc(x.reason || '')+'<td>'+esc(x.category || '—')+'<td class=r>'+usd(x.mcap_usd)+' / '+usd(x.tvl_usd)+'</tr>').join('');};
-q.oninput=paint;paint();
-root.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{kind=b.dataset.kind;draw();});
+const $=q=>root.querySelector(q),prot=T.D.snapshot.protocols??[],data=new Map(T.D.rows.map(r=>[r.slug,r])),ex=new Map(T.D.excluded.map(x=>[x.slug,x.kind]));
+const KIND=["All","Ranked","Marked","Set aside","Verify ID","Watchlist"];
+const cap=v=>v==null?"n/a":v<0?"invalid":v===0?"0":usd(v);
+const pos=prot.filter(p=>p.mcap_usd>0).length,loose=prot.filter(p=>!data.has(p.slug)&&ex.get(p.slug)==="has_token"&&!(p.mcap_usd>0)).length;
+const screen=p=>{
+const r=data.get(p.slug);
+if(r)return '<button class=tog data-open="'+esc(p.slug)+'">#'+r.rank+(r.on_watchlist?" ★":"")+(r.scenario?.guard?" · Verify ID":"")+"</button>";
+return ex.get(p.slug)==="has_token"?"Marked":esc(ex.get(p.slug)??"set aside");
 };
+const draw=()=>{
+const q=$("#find").value.trim().toLowerCase(),i=$("#kind").selectedIndex;
+const out=prot.filter(p=>{const r=data.get(p.slug),kind=ex.get(p.slug);
+if(![true,!!r,kind==="has_token",!r&&kind!=="has_token",r?.scenario.guard,r?.on_watchlist][i])return false;
+return !q||[p.name,p.slug,p.category,p.symbol,p.gecko_id,(p.chains??[]).join(" ")].some(v=>v!=null&&String(v).toLowerCase().includes(q));
+});
+$("#found").textContent=out.length+" of "+prot.length;
+$("#rlist").innerHTML=out.map(p=>cells([
+{html:esc(p.name)+"<small>"+esc(p.slug)+"</small>"},{html:screen(p)},p.category??"—",p.tvl_usd>0?short(p.tvl_usd):"n/a",p.symbol??"—",p.gecko_id??"—",cap(p.mcap_usd)])).join("");
+};
+root.innerHTML=intro("All records","Symbol or Gecko ID → marked. A marker alone cannot confirm active trading.",prot.length+" records · "+pos+" with a positive cap · "+loose+" marked without positive cap")+
+card("",'<div class=vbtn><input id=find type=search placeholder="Search name, slug, symbol, chain" aria-label="Search records"><select id=kind aria-label="Record kind">'+
+KIND.map((t,i)=>"<option value="+i+">"+t+"</option>").join("")+'</select><span id=found></span></div>'+
+'<div class=scroll><table class=mini>'+head(["Protocol","Screen","Sector","TVL","Symbol","Gecko ID","Cap"])+'<tbody id=rlist></tbody></table></div>'+
+'<p class=small>Only ranked rows open a detail page. Every other row keeps its recorded name and figures, with no rank or plan.</p>');
+$("#find").oninput=draw;
+$("#kind").oninput=draw;
 draw();
 }
-function page(name,root){
-if(name==='detail')return detail(root);
-if(name==='model')return auditPage(root);
-if(name==='records')return records(root);
-
-root.innerHTML='<p class=vnote>'+esc(name)+' arrives next.</p>';
-}
-
 })();
-
