@@ -1,4 +1,5 @@
 // lib/refit.ts - the board model: a Huber ridge conditional estimate.
+// V8 fits the size curve ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7) with a category penalty of 10; V7 is the older V7.
 //
 // Target  y = ln(market cap / 1e7) - ln G - ln M   (G = sqrt(1+clip(7d,-50,50)/100),
 //         M = clip(((180+days)/545)^0.2, 0.8, 1.2); a missing 7d or days gives 1).
@@ -28,7 +29,11 @@ export const EXCLUDED_CLASSES = new Set([
   "Liquid Staking", "Liquid Restaking", "Restaked BTC", "CEX",
 ]);
 
-export const RIDGE = { intercept: 0, size: 3, chains: 3, category: 5, age: 3, change: 3, missing: 0 };
+export const RIDGE = { intercept: 0, size: 3, chains: 3, category: 10, age: 3, change: 3, missing: 0 };
+// V8: the training set drops a row whose symbol repeats a larger-TVL record; V7 keeps it.
+export type Model = "v7" | "v8";
+export function sizeRaw(tvl: number, mode: Model = "v8"): number { return mode === "v7" ? Math.log(tvl / 1e8) : Math.log(tvl / 1e8) - 0.5 * Math.log(1 + tvl / 5e7); }
+const penaltyOf = (mode: Model) => (mode === "v7" ? { ...RIDGE, category: 5 } : RIDGE);
 export const SOLVES = 20;
 export const HUBER = Math.log(3);
 
@@ -88,13 +93,14 @@ export interface Fit {
   categories: string[];
   augmented: boolean;
   adjusted: boolean;
+  mode: Model;
   maxDelta: number;
   firstSolveWeighted: boolean;
 }
 
-export function moments(rows: TrainingRow[]) {
+export function moments(rows: TrainingRow[], mode: Model = "v8") {
   if (!rows.length) return { sizeMean: 0, sizeSd: 1, chainsMean: 0, chainsSd: 1, ageFill: 0, changeFill: 0 };
-  const xs = rows.map((r) => Math.log(r.tvl / 1e8));
+  const xs = rows.map((r) => sizeRaw(r.tvl, mode));
   const cs = rows.map((r) => Math.log(1 + r.chains));
   const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
   const ms = mean(xs), mc = mean(cs);
@@ -145,16 +151,16 @@ function solve(A: number[][], b: number[]): number[] {
 // The V2 comparison fits the raw ln(mcap/1e7) with G = M = 1. `augmented` is the
 // superseded two-extra-column fit, kept only so callers can inspect it; the board
 // and all folds use the factor model.
-export function fitModel(rows: TrainingRow[], adjust = true, augmented = false): Fit {
+export function fitModel(rows: TrainingRow[], adjust = true, augmented = false, mode: Model = "v8"): Fit {
   const cats = [...new Set(rows.map((r) => r.category))].sort();
-  const m = moments(rows);
+  const m = moments(rows, mode), ridge = penaltyOf(mode);
   const n = rows.length;
   const p = 3 + cats.length + (augmented ? 2 + 2 : 0);
-  const pen = [RIDGE.intercept, RIDGE.size, RIDGE.chains].concat(cats.map(() => RIDGE.category));
+  const pen = [ridge.intercept, ridge.size, ridge.chains].concat(cats.map(() => ridge.category));
   const augPen = [RIDGE.age, RIDGE.change, RIDGE.missing, RIDGE.missing];
   const feature = (r: TrainingRow): number[] => {
     const base = [1,
-      (Math.log(r.tvl / 1e8) - m.sizeMean) / m.sizeSd,
+      (sizeRaw(r.tvl, mode) - m.sizeMean) / m.sizeSd,
       (Math.log(1 + r.chains) - m.chainsMean) / m.chainsSd,
     ].concat(cats.map((c) => (c === r.category ? 1 : 0)));
     if (!augmented) return base;
@@ -201,7 +207,7 @@ export function fitModel(rows: TrainingRow[], adjust = true, augmented = false):
     means: { size: m.sizeMean, chains: m.chainsMean, age: m.ageFill, change: m.changeFill },
     sd: { size: m.sizeSd, chains: m.chainsSd },
     missing: augmented ? { age: beta[base + 2], change: beta[base + 3] } : { age: 0, change: 0 },
-    n, categories: cats, augmented, maxDelta, firstSolveWeighted: false,
+    n, categories: cats, augmented, mode, maxDelta, firstSolveWeighted: false,
   };
 }
 
@@ -232,15 +238,15 @@ export interface Decomposition {
 // (board, folds, resampling) passes through the same code.
 export function decompose(fit: Fit, row: { category: string | null; chains: string[] | number; tvl: number; age?: number | null; change?: number | null }): Decomposition {
   const chains = typeof row.chains === "number" ? row.chains : new Set(row.chains).size;
-  const sizeRaw = Math.log(row.tvl / 1e8);
+  const sizeValue = sizeRaw(row.tvl, fit.mode);
   const chainsRaw = Math.log(1 + chains);
-  const zSize = (sizeRaw - fit.means.size) / fit.sd.size;
+  const zSize = (sizeValue - fit.means.size) / fit.sd.size;
   const zChains = (chainsRaw - fit.means.chains) / fit.sd.chains;
   const cat = row.category ?? null;
   const catCoef = cat != null && fit.byCategory[cat] !== undefined ? fit.byCategory[cat] : 0;
   const parts = [
     { feature: "intercept", raw: 1, z: 0, contribution: fit.intercept },
-    { feature: "ln(TVL / 1e8), standardised", raw: sizeRaw, z: zSize, contribution: fit.size * zSize },
+    { feature: "ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), standardised", raw: sizeValue, z: zSize, contribution: fit.size * zSize },
     { feature: "ln(1 + chains), standardised", raw: chainsRaw, z: zChains, contribution: fit.chains * zChains },
     { feature: "category " + (cat ?? "(none, no column)"), raw: catCoef === 0 ? 0 : 1, z: 0, contribution: catCoef },
   ];
@@ -273,201 +279,102 @@ export function decompose(fit: Fit, row: { category: string | null; chains: stri
 
 // ---------------------------------------------------------------- evaluation
 
-export interface FoldMetric { name: string; samples: number; e: number; folded: number; within3x: number }
-export interface EvalResult { legacy: FoldMetric; refit: FoldMetric; ablation: FoldMetric | null; note: string }
-
-const absLog = (pred: number, actual: number) => Math.abs(Math.log(pred / actual));
-function medianOf(xs: number[]): number {
+export const absLog = (pred: number, actual: number) => Math.abs(Math.log(pred / actual));
+const medianOf = (xs: number[]): number => {
   if (!xs.length) return NaN;
-  const a = xs.slice().sort((p, q) => p - q);
-  const m = a.length >> 1;
+  const a = xs.slice().sort((p, q) => p - q), m = a.length >> 1;
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
-}
-function summarise(name: string, pairs: { pred: number; actual: number }[]): FoldMetric {
-  const errs = pairs.map((p) => absLog(p.pred, p.actual));
-  const e = medianOf(errs);
-  return { name, samples: pairs.length, e: +e.toFixed(4), folded: +Math.exp(e).toFixed(4), within3x: pairs.filter((p) => absLog(p.pred, p.actual) <= Math.log(3)).length };
-}
-
-// Score one held-out set. OLD is trained on `trainRaw` (the fold's own subset of
-// the 128-row library, excluded classes included) and may use it as its peer
-// library. NEW is trained on `trainNew` and scored against its own fit; the
-// V2 comparison is the same ridge fit with G = M = 1.
-export function scoreFold(name: string, held: TrainingRow[], trainRaw: RawProtocol[], trainNew: TrainingRow[], asOf: string, fullLibrary: RawProtocol[]): EvalResult {
-  const fit = fitModel(trainNew, true);
-  const fitV2 = fitModel(trainNew, false);
-  const legacyPairs: { pred: number; actual: number }[] = [];
-  const refitPairs: { pred: number; actual: number }[] = [];
-  const ablPairs: { pred: number; actual: number }[] = [];
-  for (const h of held) {
-    const raw = fullLibrary.find((q) => q.slug === h.slug);
-    if (!raw) continue;
-    legacyPairs.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
-    const subject = { category: raw.category, chains: raw.chains, tvl: raw.tvl_usd, age: h.age, change: h.change };
-    refitPairs.push({ pred: decompose(fit, subject).value, actual: h.mcap });
-    ablPairs.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
-  }
-  void asOf;
-  return {
-    legacy: summarise(name + " / legacy", legacyPairs),
-    refit: summarise(name + " / refit", refitPairs),
-    ablation: summarise(name + " / v2 (G=M=1)", ablPairs),
-    note: "OLD trains on " + trainRaw.length + " rows (excluded classes included); NEW trains on " + trainNew.length + " rows (excluded classes removed); both are scored on " + held.length + " held-out rows",
-  };
-}
-
+};
 export function familyKey(slug: string): string {
   return slug.toLowerCase().replace(/[- ]v?[0-9]+(\.[0-9]+)*$/, "");
 }
 export function familyBucket(slug: string): number {
   return parseInt(sha256Hex(familyKey(slug)).slice(0, 8), 16) % 5;
 }
-
-// One held-out row of the family fold, kept so a page or a script can recompute
-// the fold's error from the raw predictions instead of trusting a summary.
-export interface FamilyAuditRow {
-  slug: string;
-  name: string;
-  category: string;
-  bucket: number;
-  actual: number;
-  pred: number;
-  baseline: number;
+// V8 drops a library row whose symbol also sits on a larger-TVL record of the given candidate pool.
+export function symbolFiltered(pool: RawProtocol[], library: RawProtocol[]): { kept: RawProtocol[]; dropped: { slug: string; symbol: string; rival: string }[] } {
+  const kept: RawProtocol[] = [], dropped: { slug: string; symbol: string; rival: string }[] = [];
+  for (const p of library) {
+    const sym = p.symbol ?? null;
+    const rival = sym == null ? undefined : pool.find((q) => q.tvl_usd > p.tvl_usd && (q.symbol ?? null) === sym);
+    if (rival) dropped.push({ slug: p.slug, symbol: sym as string, rival: rival.slug });
+    else kept.push(p);
+  }
+  return { kept, dropped };
 }
-
-export interface Folds {
-  loo: EvalResult;
-  family: EvalResult;
-  familyAudit: FamilyAuditRow[];
-  cohort: EvalResult;
-  shared_targets: boolean;
-  details: {
-    library: number;
-    test_population: number;
-    familyBuckets: { bucket: number; held: number; old_train: number; new_train: number }[];
-    cohortCut: string | null;
-    cohortTest: number;
-    cohortTrain: number;
-    cohortDroppedSharedFamily: number;
-    cohortMissingDates: number;
-  };
-}
-
-// The three folds share ONE held-out set: the test population (excluded
-// classes removed). What differs is how the training set is carved.
-export function runFolds(library: RawProtocol[], testRows: TrainingRow[], asOf: string): Folds {
-  const libBySlug = new Map(library.map((p) => [p.slug, p]));
-
-  // A. leave one out: the target leaves both training sets entirely.
-  const looL: { pred: number; actual: number }[] = [];
-  const looR: { pred: number; actual: number }[] = [];
-  const looA: { pred: number; actual: number }[] = [];
-  for (const h of testRows) {
-    const raw = libBySlug.get(h.slug);
+export interface ModelScore { name: string; targets: number; median_exp: number; p80_exp: number; within_3x: number; order_hits: number; pairs: number }
+export interface ComparisonRow { slug: string; actual: number; v7: number; v8: number; fold: number }
+type ScoreRows = { fold: number; actual: number; pred: number }[];
+const q80 = (xs: number[]): number => { if (!xs.length) return NaN; const a = xs.slice().sort((p, z) => p - z); return a[Math.min(a.length - 1, Math.ceil(0.8 * (a.length - 1)))]; };
+const scoreOf = (name: string, pairs: ScoreRows): ModelScore => {
+  const errs = pairs.map((p) => absLog(p.pred, p.actual));
+  let hits = 0, total = 0;
+  const byFold = new Map<number, ScoreRows>();
+  pairs.forEach((p) => byFold.set(p.fold, (byFold.get(p.fold) ?? []).concat([p])));
+  for (const g of byFold.values()) for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) {
+    if (g[x].actual === g[y].actual) continue;
+    total++;
+    if ((g[x].pred - g[y].pred) * (g[x].actual - g[y].actual) > 0) hits++;
+  }
+  return { name, targets: pairs.length, median_exp: +Math.exp(medianOf(errs)).toFixed(5), p80_exp: +Math.exp(q80(errs)).toFixed(3),
+    within_3x: errs.filter((e) => e <= Math.log(3)).length, order_hits: hits, pairs: total };
+};
+// Two fits on one held-out set: V7 is its own model (raw size, category penalty 5, no symbol rule);
+// V8 is the board model. The caller hands each the training rows that model may see.
+const predictPair = (held: TrainingRow[], v7: TrainingRow[], v8: TrainingRow[], fold: number, lib: Map<string, RawProtocol>, out: ComparisonRow[], s7: ScoreRows, s8: ScoreRows) => {
+  const f7 = fitModel(v7, true, false, "v7"), f8 = fitModel(v8, true, false, "v8");
+  for (const h of held) {
+    const raw = lib.get(h.slug);
     if (!raw) continue;
-    const trainRaw = library.filter((p) => p.slug !== h.slug);
-    const trainNew = testRows.filter((r) => r.slug !== h.slug);
-    const fit = fitModel(trainNew, true);
-    const fitV2 = fitModel(trainNew, false);
     const subject = { category: raw.category, chains: raw.chains, tvl: raw.tvl_usd, age: h.age, change: h.change };
-    looL.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
-    looR.push({ pred: decompose(fit, subject).value, actual: h.mcap });
-    looA.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
+    const p7 = decompose(f7, subject).value, p8 = decompose(f8, subject).value;
+    s7.push({ fold, actual: h.mcap, pred: p7 });
+    s8.push({ fold, actual: h.mcap, pred: p8 });
+    out.push({ slug: h.slug, actual: h.mcap, v7: p7, v8: p8, fold });
   }
-  const loo: EvalResult = {
-    legacy: summarise("loo / legacy", looL),
-    refit: summarise("loo / refit", looR),
-    ablation: summarise("loo / v2 (G=M=1)", looA),
-    note: "each target removed from both training sets; OLD keeps the other 127 library rows as peers",
-  };
-
-  // B. family fold: held families are taken from the FULL 128-row library, so a
-  // library row whose family sits in this fold leaves the old training set even
-  // when that row is not itself a test target (excluded-class siblings).
-  const famL: { pred: number; actual: number }[] = [];
-  const famR: { pred: number; actual: number }[] = [];
-  const famA: { pred: number; actual: number }[] = [];
-  const buckets: Folds["details"]["familyBuckets"] = [];
-  const familyAudit: FamilyAuditRow[] = [];
+};
+const survivors = (rows: TrainingRow[], keep: Set<string>) => rows.filter((r) => keep.has(r.slug));
+// Family half: the same sha256 buckets, both sides held out on the same rows.
+export function contrastFamily(library: RawProtocol[], rows: TrainingRow[], keep: Set<string>): { v7: ModelScore; v8: ModelScore; targets: number; rows: ComparisonRow[] } {
+  const lib = new Map(library.map((p) => [p.slug, p]));
+  const out: ComparisonRow[] = [], s7: ScoreRows = [], s8: ScoreRows = [];
   for (let b = 0; b < 5; b++) {
-    const heldFams = new Set(library.filter((p) => familyBucket(p.slug) === b).map((p) => familyKey(p.slug)));
     const inFold = new Set(library.filter((p) => familyBucket(p.slug) === b).map((p) => p.slug));
-    const held = testRows.filter((r) => familyBucket(r.slug) === b);
-    const trainRaw = library.filter((p) => !inFold.has(p.slug));
-    const trainNew = testRows.filter((r) => familyBucket(r.slug) !== b);
-    buckets.push({ bucket: b, held: held.length, old_train: trainRaw.length, new_train: trainNew.length });
-    const fit = fitModel(trainNew, true);
-    const fitV2 = fitModel(trainNew, false);
-    for (const h of held) {
-      const raw = libBySlug.get(h.slug) as RawProtocol;
-      const subject = { category: raw.category, chains: raw.chains, tvl: raw.tvl_usd, age: h.age, change: h.change };
-      famL.push({ pred: valueOf(raw, trainRaw).value, actual: h.mcap });
-      famR.push({ pred: decompose(fit, subject).value, actual: h.mcap });
-      famA.push({ pred: decompose(fitV2, subject).value, actual: h.mcap });
-      familyAudit.push({
-        slug: h.slug, name: h.name, category: raw.category ?? "*", bucket: b,
-        actual: h.mcap, pred: decompose(fit, subject).value, baseline: valueOf(raw, trainRaw).value,
-      });
-    }
+    const train = rows.filter((r) => !inFold.has(r.slug));
+    predictPair(rows.filter((r) => familyBucket(r.slug) === b), train, survivors(train, keep), b, lib, out, s7, s8);
   }
-  const family: EvalResult = {
-    legacy: summarise("family / legacy", famL),
-    refit: summarise("family / refit", famR),
-    ablation: summarise("family / v2 (G=M=1)", famA),
-    note: "five folds on the full 128-row library: held families come from the library, so OLD loses every one of their rows (test targets and excluded-class siblings alike)",
-  };
-
-  // C. tracked-date cohorts: cutoff is the floor(0.70 n)-th listed_at of the 128-row
-  // library (0-based); rows without a date are excluded from this fold entirely.
-  const dated = library.map((p) => ({ p, at: p.listed_at })).filter((x): x is { p: RawProtocol; at: string } => x.at != null);
-  const sortedDates = dated.map((x) => x.at).sort();
-  const cutIdx = Math.floor(0.7 * sortedDates.length);
-  const cutoff = sortedDates.length ? sortedDates[cutIdx] : null;
-  const datedTest = testRows.filter((r) => {
-    const p = libBySlug.get(r.slug);
-    return p != null && p.listed_at != null;
-  });
-  const testSet = cutoff == null ? [] : datedTest.filter((r) => (libBySlug.get(r.slug) as RawProtocol).listed_at! >= cutoff);
-  const testFams = new Set(testSet.map((r) => familyKey(r.slug)));
-  const earlyRaw = cutoff == null ? [] : library.filter((p) => p.listed_at != null && p.listed_at < cutoff && !testFams.has(familyKey(p.slug)));
-  const earlyNew = cutoff == null ? [] : testRows.filter((r) => {
-    const p = libBySlug.get(r.slug);
-    return p != null && p.listed_at != null && p.listed_at < cutoff && !testFams.has(familyKey(r.slug));
-  });
-  const droppedShared = cutoff == null ? 0 : library.filter((p) => p.listed_at != null && p.listed_at < cutoff && testFams.has(familyKey(p.slug))).length;
-  const cohortResult = scoreFold("cohort", testSet, earlyRaw, earlyNew, asOf, library);
-
-  const sharedTargets =
-    loo.refit.samples === family.refit.samples &&
-    (cohortResult.refit.samples === cohortResult.legacy.samples) &&
-    (cohortResult.refit.samples === cohortResult.ablation?.samples);
-  return {
-    loo, family, familyAudit, cohort: cohortResult, shared_targets: sharedTargets,
-    details: {
-      library: library.length,
-      test_population: testRows.length,
-      familyBuckets: buckets,
-      cohortCut: cutoff,
-      cohortTest: testSet.length,
-      cohortTrain: earlyNew.length,
-      cohortDroppedSharedFamily: droppedShared,
-      cohortMissingDates: library.length - dated.length,
-    },
-  };
+  return { v7: scoreOf("family / v7", s7), v8: scoreOf("family / v8", s8), targets: s8.length, rows: out };
 }
-// ---------------------------------------------------------------- bootstrap
+// Dated half: five boundaries cut the clean population by its listing dates, three blocks are held out.
+// A block is every row whose date is at or after the start and before the end, so one day stays whole.
+export function contrastDated(library: RawProtocol[], rows: TrainingRow[], keep: Set<string>, population: TrainingRow[], snap: Snapshot): { v7: ModelScore; v8: ModelScore; targets: number; blocks: { start: string; end: string | null; held: number }[]; rows: ComparisonRow[] } {
+  const lib = new Map(library.map((p) => [p.slug, p]));
+  const dateOf = (r: TrainingRow) => lib.get(r.slug)?.listed_at ?? snapBy.get(r.slug)?.listed_at ?? null;
+  const snapBy = new Map<string, RawProtocol>(snap.protocols.map((p) => [p.slug, p]));
+  const dated = population.filter((r) => dateOf(r) != null).sort((x, y) => (dateOf(x)! < dateOf(y)! ? -1 : dateOf(x)! > dateOf(y)! ? 1 : 0));
+  const n = dated.length, cutAt = (i: number) => dateOf(dated[Math.floor((n * i) / 6)]);
+  const starts = [3, 4, 5].map(cutAt), ends = [cutAt(4), cutAt(5), null] as (string | null)[];
+  const out: ComparisonRow[] = [], s7: ScoreRows = [], s8: ScoreRows = [], blocks: { start: string; end: string | null; held: number }[] = [];
+  for (let b = 0; b < 3; b++) {
+    const start = starts[b] as string, end = ends[b];
+    const band = dated.filter((r) => dateOf(r)! >= start && (end == null || dateOf(r)! < end));
+    const held = band;
+    const fams = new Set(band.map((h) => familyKey(h.slug)));
+    const earlier = rows.filter((r) => { const t = dateOf(r); return t != null && t < start && !fams.has(familyKey(r.slug)); });
+    // the symbol rule inside this block looks only at records dated before the block starts
+    const pool = snap.protocols.filter((p) => p.listed_at != null && p.listed_at < start);
+    const ruled = new Set(symbolFiltered(pool, earlier.map((r) => lib.get(r.slug))).kept.map((p) => p.slug));
+    blocks.push({ start, end, held: held.length });
+    if (held.length) predictPair(held, earlier, earlier.filter((r) => ruled.has(r.slug)), b, lib, out, s7, s8);
+  }
+  return { v7: scoreOf("dated / v7", s7), v8: scoreOf("dated / v8", s8), targets: s8.length, blocks, rows: out };
+}
 
-// Fixed-seed LCG (Numerical Recipes 32-bit): same seed, same draws, so the
-// interval is reproducible byte for byte.
 export function lcg(seed: number): () => number {
   let s = seed >>> 0;
   return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
 }
 
-export interface Band { slug: string; p10: number; p90: number; median: number; top10: number }
-
-// Resample the training rows with replacement, refit, rank every subject by the
-// refit value. These are fit-stability ranks, not a probability of launching.
 export function bootstrap(
   rows: TrainingRow[],
   subjects: { slug: string; category: string | null; chains: string[]; tvl: number; age: number | null; change: number | null }[],
@@ -481,20 +388,14 @@ export function bootstrap(
     const sample: TrainingRow[] = [];
     for (let i = 0; i < rows.length; i++) sample.push(rows[Math.floor(rand() * rows.length)]);
     const fit = fitModel(sample, true);
-    const vals = subjects.map((s) => decompose(fit, { category: s.category, chains: s.chains, tvl: s.tvl, age: s.age, change: s.change }).value);
-    const order = subjects.map((s, i) => ({ i, v: vals[i] })).sort((a, c) => c.v - a.v || (subjects[a.i].slug < subjects[c.i].slug ? -1 : 1));
+    const values = subjects.map((s) => decompose(fit, { category: s.category, chains: s.chains, tvl: s.tvl, age: s.age, change: s.change }).value);
+    const order = subjects.map((s, i) => ({ i, v: values[i] })).sort((x, y) => y.v - x.v || (subjects[x.i].slug < subjects[y.i].slug ? -1 : 1));
     order.forEach((o, r) => { ranks[o.i].push(r + 1); if (r < 10) top[o.i]++; });
   }
-  const q = (xs: number[], f: number) => {
-    const a = xs.slice().sort((p, z) => p - z);
-    return a[Math.min(a.length - 1, Math.max(0, Math.round(f * (a.length - 1))))];
-  };
-  const bands: Band[] = subjects.map((s, i) => ({
-    slug: s.slug, p10: q(ranks[i], 0.1), p90: q(ranks[i], 0.9), median: q(ranks[i], 0.5), top10: top[i],
-  }));
+  const q = (xs: number[], f: number) => { const a = xs.slice().sort((p, z) => p - z); return a[Math.min(a.length - 1, Math.max(0, Math.round(f * (a.length - 1))))]; };
+  const bands: Band[] = subjects.map((s, i) => ({ slug: s.slug, p10: q(ranks[i], 0.1), p90: q(ranks[i], 0.9), median: q(ranks[i], 0.5), top10: top[i] }));
   return { bands, reps, seed };
 }
-
 // ---------------------------------------------------------------- review signals
 
 export interface Signal { kind: "growth" | "age" | "missing" | "peers" | "thin"; text: string }

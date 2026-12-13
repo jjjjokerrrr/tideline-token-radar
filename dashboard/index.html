@@ -1,38 +1,26 @@
-<!doctype html>
-<html lang=en>
-<head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Tideline · Token launch radar</title><link rel=stylesheet href=app.css></head>
-<body>
-<nav class=nav><div class=navin>
-<span class=brand><svg width=22 height=16 viewBox="0 0 22 16" aria-hidden=true fill=none stroke="#84edcf" stroke-width="1.7"><path d="M1 5c3-3 5 3 8 0s5 3 8 0M1 9c3-3 5 3 8 0s5 3 8 0M1 13c3-3 5 3 8 0s5 3 8 0"/></svg>Tideline</span>
-<span class=snap id=snap></span>
-<div class=tabs><button class=tab data-view=board aria-current=page>Board</button><button class=tab data-view=model>Model tests</button><button class=tab data-view=records>Token records</button><button class=tab data-view=aside>Set aside</button></div>
-</div></nav>
-<main>
-<header class=mast id=mast>
-<div class=mast-l><h1>Token launch radar</h1><p class=lede>No marker ≠ verified tokenless · conditional cap, no launch forecast</p><div class=verify id=verify>checking…</div></div>
-<div class=split3 id=split></div>
-<div class=heroside id=heroside></div>
-</header>
-<section id=board class=view>
-<div class=bar>
-<label class=srch><input id=q type=search aria-label=Search placeholder="Name, slug, category, chain"></label>
-<select id=f-cat aria-label=Category></select>
-<select id=f-chain aria-label=Chain></select>
-<select id=f-list aria-label=List><option value="">All lists</option><option value="w">Watchlist only</option><option value="x">Extended only</option></select>
-<select id=f-dec aria-label=Decision><option value="">Any decision</option><option value=STUDY>STUDY</option><option value=OBSERVE>OBSERVE</option><option value=RECHECK>RECHECK</option><option value=TRACE>TRACE</option></select>
-<button class=btn id=f-peers aria-pressed=false>≥3 peers</button>
-<select id=f-guard aria-label="Guard filter"><option value="">All rows</option><option value=x>Guarded out</option><option value=w>Guard only</option></select>
-<button class=btn id=export>Export</button>
-<button class=btn id=reset>Reset</button>
-<span class=cnt id=count></span>
+<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>Tideline · Token launch radar</title>
+<link rel=stylesheet href=app.css></head><body>
+<header class=bar><div class=barin>
+<span class=logo><svg width=26 height=18 viewBox="0 0 26 18" aria-hidden=true fill=none stroke=#84edcf stroke-width=1.6 stroke-linecap=round><path d="M1 5c3-3 5 3 8 0s5 3 8 0 5 3 8 0M1 9c3-3 5 3 8 0s5 3 8 0 5 3 8 0M1 13c3-3 5 3 8 0s5 3 8 0 5 3 8 0"/></svg>Tideline</span>
+<nav class=nav aria-label=Sections><button class=tab data-page=board aria-current=page>Radar</button><button class=tab data-page=model>Model checks</button><button class=tab data-page=records>Records</button><button class=tab data-page=tour>Scenarios</button></nav>
+<span class=offline><i aria-hidden=true></i>Offline</span><span class=asof id=asof></span>
+</div></header>
+<main id=main><section id=board>
+<div class=banner id=banner></div>
+<div class=checks id=checks></div>
+<div class=bar2>
+<input id=q type=search placeholder="Name, slug, category, chain" aria-label="Search">
+<select id=cat aria-label=Category></select><select id=chain aria-label=Chain></select>
+<select id=action aria-label=Action></select>
+<button id=watch class=tog aria-pressed=false>★ Watchlist</button>
+<button id=clear>Clear</button><button id=export>Export</button><span id=count class=count></span>
 </div>
-<div class="fbar" id=fbar hidden></div>
-<div class=split><div style="min-width:0"><div class=tablecol><table class=grid id=grid><thead id=head></thead><tbody id=body></tbody></table><p class=empty id=empty hidden></p></div><div class=card id=stress hidden></div></div><aside class=panel id=panel></aside></div>
-</section>
-<section id=model class=view hidden></section>
-<section id=records class="view" hidden></section>
-<section id=aside class="view" hidden></section>
-</main>
-<div id=detail hidden></div>
-<script src=../data.js></script><script src=replay.js></script><script src=marker.js></script><script src=app.js></script>
+<div class=pool><label for=pool>Assumed pool</label><input id=pool type=range min=0 max=10 step=0.1 value=1 aria-label="Assumed pool, percent of conditional value">
+<b id=poolv>1%</b><span id=stats class=stats></span><button id=reset class=tog>Reset scenario</button></div>
+<div class=split><div class=tablecol><table class=grid id=grid><thead id=head></thead><tbody id=body></tbody></table></div><aside id=side class=side></aside></div>
+<p class="empty" id=empty hidden>No row matches. Clear the filters to see all 207 candidates.</p>
+<button class=up id=up hidden>Back to top</button>
+</section><section id=other hidden></section></main>
+<script src=../data.js></script><script src=replay.js></script><script src=marker.js></script><script src=app.js></script><script src=views.js></script>
 </body></html>

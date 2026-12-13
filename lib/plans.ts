@@ -22,6 +22,8 @@ export interface FarmStep {
   stop: string;
   evidence: "snapshot" | "read-only check" | "conditional";
   phase: "pre-launch" | "paper" | "post-launch";
+  brief: string;
+  stopBrief: string;
   day: string;
   paper_ops: number;
   paper_fee_usd: number;
@@ -42,8 +44,8 @@ export interface Scenario {
   value_at_break_even_bps: number | null;
   reward_basis: string;
   guard: string;
-  trial: { unit: string; check: string; tx: number; feeEach: number; poolPct: number; eligiblePct: number };
-  decision: "TRACE" | "RECHECK" | "OBSERVE" | "STUDY";
+  trial: { unit: string; check: string; tx: number; feeEach: number; poolPct: number; eligiblePct: number; basis: "identity" | "balance" | "proxy" | "unit" };
+  decision: "VERIFY" | "TRACE" | "RECHECK" | "OBSERVE" | "STUDY";
   decision_reason: string;
   before: string[];
   after: string[];
@@ -102,7 +104,7 @@ export function familyOf(row: Row): Family {
   return "general";
 }
 
-interface Draft { text: string; stop: string; day: string }
+interface Draft { text: string; stop: string; day: string; brief: string; stopBrief: string }
 
 // Step 3 and step 6 per class: what to read before any token exists, and what
 // to verify after one. Each names the record to keep, never a claimed mechanic:
@@ -133,7 +135,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: true, extra_docs: true,
   },
   curator: {
-    metric: "vault balances managed",
+    metric: "vault balance",
     path: "Split operator from vault; read assets and exit queue.",
     sim: (c) => `Paper walk: assume two named vaults, split ${c.cap} into ${money(c.capNum / 2)} each for ${c.days} days, opening ${c.openOps} simulated transactions; log balances, the largest borrower and the exit queue.`,
     ledger: "Log each vault balance and its named operator.",
@@ -141,7 +143,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: true, extra_docs: true,
   },
   allocator: {
-    metric: "venue balances, days deployed",
+    metric: "venue balance",
     path: "Trace capital to named venues; note caps and exits.",
     sim: (c) => `Paper walk: place ${c.cap} across two named venues for ${c.days} days; record each venue balance, its cap headroom and the exit path.`,
     ledger: "Log venue, balance, cap and the day read.",
@@ -157,7 +159,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: true, extra_docs: false,
   },
   dex: {
-    metric: "liquidity or volume",
+    metric: "venue balance",
     path: "Quote one notional, read-only: depth and impact.",
     sim: (c) => `Paper walk: assume a stated pair and band, place ${c.cap} two-sided for ${c.days} days, opening ${c.openOps} simulated transactions; log the out-of-range level, depth and fee tier.`,
     ledger: "Log depth, impact and the fee tier the quote used.",
@@ -165,7 +167,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: true, extra_docs: false,
   },
   vault: {
-    metric: "vault share-days",
+    metric: "vault balance",
     path: "List vaults, strategies and redemption terms.",
     sim: (c) => `Paper walk: ${c.cap} in the named vault for ${c.days} days, opening ${c.openOps} simulated transactions; log share price, the strategy set and the queued exit time.`,
     ledger: "Log share price, exit terms and queue time per read.",
@@ -173,7 +175,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: false, extra_docs: false,
   },
   rwa: {
-    metric: "balance-days vs attestation",
+    metric: "reserve value",
     path: "Read issuer docs: backing, custodian, redemption.",
     sim: (c) => `Paper walk: ${c.cap} held ${c.days} days against the latest attestation, opening ${c.openOps} simulated transactions; log the redemption minimum, who may redeem and its window.`,
     ledger: "Log balance, attestation date and redemption window.",
@@ -181,7 +183,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: false, extra_docs: true,
   },
   derivatives: {
-    metric: "open interest or funding days",
+    metric: "settled trade volume",
     path: "Read margin, funding and liquidation terms.",
     sim: (c) => `Paper walk: ${c.cap} as margin on the quoted contract for ${c.days} days, opening ${c.openOps} simulated transactions; set the position so the maintenance margin stays under half of it, and log funding per day.`,
     ledger: "Log funding, open interest and the liquidation price per read.",
@@ -189,7 +191,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: true, extra_docs: false,
   },
   yield: {
-    metric: "balance-days in the strategy",
+    metric: "staked balance",
     path: "Read how the balance is used; note rate labels.",
     sim: (c) => `Paper walk: ${c.cap} through the named strategy or staking route for ${c.days} days, opening ${c.openOps} simulated transactions; log any receipt token and its underlying and the unstake delay.`,
     ledger: "Log balance, strategy and the quoted rate\u2019s label per read.",
@@ -197,7 +199,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: false, extra_docs: false,
   },
   stable: {
-    metric: "supply or minted balance",
+    metric: "reserve value",
     path: "Read the peg, collateral and reset condition.",
     sim: (c) => `Paper walk: ${c.cap} of the asset for ${c.days} days, opening ${c.openOps} simulated transactions; log its reserve figure, collateral share, mint and redeem path.`,
     ledger: "Log peg, collateral share and oracle reading.",
@@ -213,7 +215,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: true, extra_docs: true,
   },
   chain: {
-    metric: "staked or deposited balance",
+    metric: "staked balance",
     path: "Read validator economics and published exits.",
     sim: (c) => `Paper walk: ${c.cap} as a described chain deposit for ${c.days} days, opening ${c.openOps} simulated transactions; log the block producer share, unbonding time and the official bridge.`,
     ledger: "Log balance, validator set and the block producer\u2019s stated share.",
@@ -229,7 +231,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: false, extra_docs: true,
   },
   anchor_btc: {
-    metric: "BTC anchored, holding days",
+    metric: "BTC anchored",
     path: "Read peg, custodian and redemption path.",
     sim: (c) => `Paper walk: ${c.cap} of anchored BTC for ${c.days} days, opening ${c.openOps} simulated transactions; log backing, attestation date, mint and redeem time.`,
     ledger: "Log anchored amount, custodian and redemption time.",
@@ -245,7 +247,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: false, extra_docs: true,
   },
   payments: {
-    metric: "routed value or liquidity",
+    metric: "routed balance",
     path: "Read routing rules and the fee schedule.",
     sim: (c) => `Paper walk: ${c.cap} as channel liquidity for ${c.days} days, opening ${c.openOps} simulated transactions; log routed value, channel balance and the fee taken per route.`,
     ledger: "Log channel or route balance, routed value and fee per read.",
@@ -277,7 +279,7 @@ const CLASS: Record<Family, ClassSpec> = {
     daily_log: false, extra_docs: true,
   },
   privacy: {
-    metric: "minted notes or routed balance",
+    metric: "shielded balance",
     path: "Read proof, relayer and compliance rules.",
     sim: (c) => `Paper walk: ${c.cap} of described privacy use for ${c.days} days, opening ${c.openOps} simulated transactions; log the relayer fee, the exit route and any compliance note.`,
     ledger: "Log routed balance, relayer fee and any compliance note.",
@@ -295,6 +297,13 @@ const CLASS: Record<Family, ClassSpec> = {
 };
 // Cash cost of the paper assumptions: carrying $1,500 for 30 days at 5%/yr is
 // $6.16 and the stated fee is $10.00, so $16.16 is spent before any study time.
+const BALANCE_UNITS = new Set(["vault balances", "supplied balance", "staked balance", "venue balance", "reserve value", "shielded balance"]);
+function basisOf(row: Row, unit: string): "identity" | "balance" | "proxy" | "unit" {
+  if (guardOf(row)) return "identity";
+  if (BALANCE_UNITS.has(unit)) return "balance";
+  if (unit === "hedged notional") return "proxy";
+  return "unit";
+}
 const cashCost = (cap: number, pct: number, days: number) => cap * (pct / 100) * (days / 365);
 
 export function planMinutes(row: Row): number[] {
@@ -321,6 +330,7 @@ const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "\u2212" : "") + Math.abs(v).
 // When the reader re-reads, by decision. The date is the reader's own schedule,
 // not a claim about what will be published by then.
 function recheckDay(decision: string, age: number | null): number {
+  if (decision === "VERIFY") return 7;
   if (decision === "RECHECK") return 7;
   if (decision === "TRACE") return 7;
   if (decision === "OBSERVE") return age == null ? 30 : Math.max(1, 90 - age);
@@ -368,49 +378,67 @@ export function buildFarmSteps(row: Row): FarmStep[] {
     stop: "Stop: TVL under " + usd(floor90) + " (research assumption).",
     text: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank + " at " + row.as_of + " snapshot; re-read " + on + ", " + why + ".",
     day: "Day 0",
+    brief: "Read " + row.name + " (" + chain + "): " + usd(tvl) + " TVL, #" + row.rank,
+    stopBrief: "TVL under " + usd(floor90),
   });
   d.push(n === 0
     ? {
         stop: "Stop: no verified peer yet.",
         text: "No " + cat + " peer on record; find and verify one before comparing.",
         day: "Day 0",
+        brief: "Find a verified " + cat + " peer",
+        stopBrief: "No verified peer",
       }
     : {
         stop: "Stop if that peer cannot be checked.",
         text: (n === 1 ? "Only peer " : "Nearest of " + n + ": ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio + " mcap/TVL" : " re-read") + "; verify it on the record.",
         day: "same day",
+        brief: (n === 1 ? "Check " : "Nearest of " + n + ": check ") + (peer?.name ?? "the peer") + (ratio ? " at " + ratio : ""),
+        stopBrief: "Peer cannot be checked",
       });
   d.push({
     stop: "Stop if the clause names no unit or date.",
-    text: "Log the official clause: unit (" + c.metric + "), cut-off, who qualifies.",
+    text: "Log the official clause: unit (" + ck.unit + "), cut-off, who qualifies.",
     day: "same day",
+    brief: "Log the clause: unit " + ck.unit + ", cut-off, who qualifies",
+    stopBrief: "Clause names no unit or date",
   });
   d.push({
     stop: "Stop: " + ck.exit + ".",
     text: c.path + ' Log ' + ck.rec + ' for ' + row.name + '.',
     day: "same day",
+    brief: row.name + ': ' + ck.rec,
+    stopBrief: ck.exit,
   });
   d.push({
     stop: "Stop if a step asks for a signature.",
     text: c.sim({ cap, capNum: f.simulated_capital_usd, days, cash, openOps, name: row.name, tvl, n }),
     day: "day 0",
+    brief: "Paper walk at " + cap + " for " + days + " days in " + cat,
+    stopBrief: "A step asks for a signature",
   });
   const d7 = chg == null ? "7d missing, not zero" : "7d base " + sign(chg);
   d.push({
     stop: "Stop if no rule, unit or date is logged.",
     text: c.ledger.replace(/\.$/, "") + "; " + d7 + "; D7 " + dayJoin + " · D30 " + dayMonth + ".",
     day: "Day 7, Day 30",
+    brief: "Log " + ck.unit + "; re-read D7 " + dayJoin + " and D30 " + dayMonth,
+    stopBrief: "No rule, unit or date logged",
   });
   d.push({
     stop: "Stop on unverified address, terms or fee.",
     text: "If issued: " + c.post.charAt(0).toLowerCase() + c.post.slice(1) + "; verify the official address, who qualifies and the fee; net vs " + total + ".",
     day: "If issued",
+    brief: "If issued: address, who qualifies, fee; net vs " + total,
+    stopBrief: "Unverified address, terms or fee",
   });
+  if (guard) d[0].text = "Verify first: " + row.name + " (" + chain + ") carries a review flag. " + guard + " Stop if a record names another asset. " + d[0].text;
   if (row.refit.sibling_check) d[1].text = d[1].text.replace(/\.$/, "") + ". Check " + row.refit.sibling_check.matched.join(", ") + ": same first word, marked; not proof of one asset.";
   const phases: FarmStep["phase"][] = ["pre-launch", "pre-launch", "pre-launch", "pre-launch", "paper", "paper", "post-launch"];
   const evidence: FarmStep["evidence"][] = ["snapshot", "snapshot", "conditional", "conditional", "conditional", "conditional", "conditional"];
   const feeAt = (i: number) => (ops[i] === 0 ? 0 : Math.round((cents((f.extra_fee_usd * (ops.slice(0, i + 1).reduce((a2, b2) => a2 + b2, 0))) / tx) - cents((f.extra_fee_usd * (ops.slice(0, i).reduce((a2, b2) => a2 + b2, 0))) / tx)) * 100) / 100);
-  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i], day: x.day, paper_ops: ops[i], paper_fee_usd: feeAt(i) }));
+  if (guard) { d[0].brief = "Verify ownership of " + row.name + " before reading"; d[0].stopBrief = "Ownership unconfirmed"; }
+  return d.map((x, i) => ({ step: i + 1, text: x.text, minutes: mins[i], cost_usd: 0, stop: x.stop, evidence: evidence[i], phase: phases[i], day: x.day, paper_ops: ops[i], paper_fee_usd: feeAt(i), brief: x.brief, stopBrief: x.stopBrief }));
 }
 export function boardLine(s: FarmStep): string {
   const stop = String(s.stop || "").replace(/^\s*stop\s*[:\u2014\u2013-]?\s*/i, "").replace(/\.$/, "");
@@ -490,14 +518,19 @@ export function buildScenario(row: Row): Scenario {
   const weak = row.refit.weak_evidence;
   const ck = CHECK[familyOf(row)];
   const tx = ck.tx;
-  const trial = { unit: ck.unit, check: ck.obj, tx, feeEach: a.extra_fee_usd / tx, poolPct: 1, eligiblePct: 25 };
+  const trial = { unit: ck.unit, check: ck.obj, tx, feeEach: a.extra_fee_usd / tx, poolPct: 1, eligiblePct: 25, basis: basisOf(row, ck.unit) };
   const chg = row.raw.change_7d;
   const age = row.age.status === "known" ? (row.age.days as number) : null;
   // Four mutually exclusive research tasks. The first rule that matches wins, so
   // every row gets exactly one, and the reason quotes the figure that fired it.
   let decision: Scenario["decision"];
   let reason: string;
-  if (n < 3) {
+  const guard = guardOf(row);
+  if (guard) {
+    const sib = row.refit.sibling_check;
+    decision = "VERIFY";
+    reason = "identity first: " + guard.replace(/^(This|The) row /, "the row ").replace(/\.$/, "") + ", or stop";
+  } else if (n < 3) {
     decision = "TRACE";
     reason = (n === 0 ? "no same-category peers, so the rank is structural" : "only " + n + " same-category " + (n === 1 ? "peer" : "peers") + ", so trace comparables first");
   } else if (chg == null || age == null) {
@@ -522,6 +555,7 @@ export function buildScenario(row: Row): Scenario {
     "Paper: " + money(outlay) + " for " + a.simulated_days + " days (carry " + money(cents(carry)) + ", fees " + money(a.extra_fee_usd) + "), nothing paid",
     "Cost to carry: " + money(costToCarry) + "; break-even against the conditional value: " + money(breakEven) + (bps == null ? "" : " = " + bps.toFixed(6) + " bps"),
     "Reward: unknown; the snapshot records no activity, so none is assumed",
+    "Basis: " + trial.basis + (trial.basis === "identity" ? "; time and simulated cost only, no share or return" : trial.basis === "proxy" ? "; time and simulated cost only until a 1:1 TVL basis is enabled" : trial.basis === "unit" ? "; no denominator in the unit, so time and simulated cost only" : "; unit " + trial.unit + " is counted as recorded"),
     "Decision: " + decision,
   ];
   return {
@@ -564,7 +598,7 @@ export function checkScenario(row: Row): string[] {
   const problems: string[] = [];
   const sum = steps.reduce((a, s) => a + s.minutes, 0);
   if (sum !== sc.assumptions.study_minutes) problems.push(`steps sum ${sum}, scenario says ${sc.assumptions.study_minutes}`);
-  if (["TRACE", "RECHECK", "OBSERVE", "STUDY"].indexOf(sc.decision) < 0) problems.push(`unknown decision ${sc.decision}`);
+  if (["VERIFY", "TRACE", "RECHECK", "OBSERVE", "STUDY"].indexOf(sc.decision) < 0) problems.push(`unknown decision ${sc.decision}`);
   if (steps.length !== 7) problems.push(`${steps.length} steps`);
   return problems.concat(checkPlan(steps));
 }

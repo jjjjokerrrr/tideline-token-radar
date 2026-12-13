@@ -14,7 +14,7 @@
 // Huber ridge from lib/refit.ts. The legacy formula above is kept as a baseline
 // and never sets the order.
 
-import { bootstrap, decompose, familyKey, fitModel as fitRefit, pricedLibrary, runFolds, signalsFor, testPopulation } from "./refit.ts";
+import { bootstrap, contrastDated, contrastFamily, decompose, familyKey, fitModel as fitRefit, pricedLibrary, signalsFor, symbolFiltered, testPopulation } from "./refit.ts";
 
 export interface RawProtocol {
   slug: string;
@@ -407,7 +407,10 @@ export function buildRadar(snap: Snapshot) {
   // order stays the legacy order.
   // The refit trains and scores on the same 128-row library, minus excluded classes.
   const refitLib = pricedLibrary(snap);
-  const train = testPopulation(refitLib, asOf);
+  const trainV7 = testPopulation(refitLib, asOf);
+  const ruled = symbolFiltered(snap.protocols, refitLib);
+  const train = testPopulation(ruled.kept, asOf);
+  const keep = new Set(train.map((r) => r.slug));
   const fit = fitRefit(train, true);
   const boot = bootstrap(train, rows.map((r) => ({ slug: r.slug, category: r.category, chains: r.chains, tvl: r.raw.tvl_usd, age: r.age.status === "known" ? r.age.days : null, change: r.raw.change_7d })), 120);
   const bandOf = new Map(boot.bands.map((b) => [b.slug, b]));
@@ -461,26 +464,29 @@ export function buildRadar(snap: Snapshot) {
   });
 
   const validation = validate(lib, asOf);
-  const folds = runFolds(refitLib, train, asOf);
+  const families = contrastFamily(refitLib, trainV7, keep);
+  const dated = contrastDated(refitLib, trainV7, keep, testPopulation(refitLib, asOf), snap);
   const refit = {
     training_rows: train.length,
+    training_rows_v7: trainV7.length,
+    symbol_rule: { dropped: ruled.dropped, note: "V8 removes a row whose symbol also sits on a larger-TVL record; ties on TVL are kept" },
+    contrast: { family: families, dated, note: "V7 and V8 fitted on the same splits: V7 trains on every row, V8 on the survivors of the symbol rule; the held-out rows are the same on both sides" },
     categories: fit.categories.length,
     coefficients: { intercept: fit.intercept, size: fit.size, chains: fit.chains, byCategory: fit.byCategory },
     means: fit.means, sd: fit.sd,
-    target: "ln(mcap/1e7) - ln G - ln M; prediction multiplies 1e7 * exp(log) * G * M",
+    target: "ln(mcap/1e7) - ln G - ln M; prediction multiplies 1e7 * exp(log) * G * M, rounded once",
     factors: {
       G: "sqrt(1 + clip(change_7d, -50, 50)/100); 1 when change_7d is missing",
       M: "clip(((180 + days)/545)^0.2, 0.8, 1.2); 1 when the tracking start is missing",
       note: "days is the listed-tracking-age proxy, not a true pre-token history",
     },
-    version: "v3: TVL, 7-day change and tracking age all act on the value through bounded G and M; the folds and the 120 resamples use the same code path; ablation is the v2 fit with G = M = 1",
+    version: "V8: the size feature is ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), the category penalty is 10, and a training row whose symbol repeats a larger-TVL record is dropped; G and M act on the value, and the 120 resamples use the same code path",
     selection_note: "chosen after exploring this snapshot: compare the folds below before trusting the ordering",
-    ablation: { name: "v2 (G=M=1)", note: "same ridge, factors switched off" },
-    ridge: { intercept: 0, size: 3, chains: 3, category: 5 },
+    ridge: { intercept: 0, size: 3, chains: 3, category: 10 },
     last_max_delta: fit.maxDelta,
-    folds,
+    contrast_rows: { family: families.rows.length, dated: dated.rows.length },
     bootstrap: { reps: boot.reps, seed: boot.seed },
-    methodology: "v3 fits y = ln(mcap/1e7) - ln G - ln M on an intercept, standardised ln(TVL/1e8), standardised ln(1 + deduplicated chains) and one 0/1 column per training category; ridge diag(0,3,3,5,...), 20 weighted least-squares passes, Huber weights at ln3, and G x M multiplied back once at prediction. The V2 comparison fits raw ln(mcap/1e7) with G = M = 1. The legacy value is kept and shown beside it.",
+    methodology: "fits y = ln(mcap/1e7) - ln G - ln M on an intercept, the standardised size feature ln(TVL/1e8) - 0.5 ln(1 + TVL/5e7), standardised ln(1 + deduplicated chains) and one 0/1 column per training category; ridge diag(0,3,3,10,...), 20 weighted least-squares passes, Huber weights at ln3, and G x M multiplied back once at prediction. The V2 comparison fits raw ln(mcap/1e7) with G = M = 1. The legacy value is kept and shown beside it.",
   };
   return {
     rows, excluded, refit,
